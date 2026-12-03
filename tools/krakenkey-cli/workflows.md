@@ -1,17 +1,18 @@
 # KrakenKey CLI Workflows
 
-Common multi-step workflows using the `krakenkey` CLI (v0.6.0). See [README.md](README.md) for global flags, output formats, and exit codes.
+Common multi-step workflows using the `krakenkey` CLI (v0.8.2). See [README.md](README.md) for global flags, output formats, and exit codes.
 
 Global flags (`--output`, `--api-key`, `--api-url`, `--no-color`) go **before** the command.
 
 ## 1. Install and Authenticate
 
 ```bash
-# Install: download a release archive from https://github.com/KrakenKey/cli/releases,
+# Install with Homebrew (macOS, Linux)
+brew install krakenkey/tap/krakenkey
+# or a .deb / .rpm package from https://github.com/KrakenKey/cli/releases
+sudo apt install ./krakenkey_<version>_linux_amd64.deb
 # or build it yourself
 go install github.com/krakenkey/cli/cmd/krakenkey@latest
-# or, from a clone of the cli repo
-go build -o krakenkey ./cmd/krakenkey
 
 krakenkey version
 
@@ -54,7 +55,7 @@ krakenkey --output json cert show 42 | jq -r '.status'
 krakenkey --output json domain list | jq '[.[] | select(.isVerified)]'
 ```
 
-Errors are written to stderr as `{"error":"..."}`. Delete and remove commands, `auth login`, and `auth logout` print nothing on success, so check the exit code.
+Errors are written to stderr as `{"error":"..."}` and warnings as `{"warning":"..."}`. Delete and remove commands, `auth login --api-key`, and `auth logout` print nothing on success, so check the exit code. Informational notes are not printed in JSON mode; read the fields instead (for example `skipped`, `reason` and `retryAfter` from `cert renew --if-due`).
 
 ## 3. Domain Setup (TXT + CNAME)
 
@@ -126,6 +127,10 @@ krakenkey cert issue --domain example.com --wait \
 
 `--wait` polls every 15s for up to 10m (`--poll-interval`, `--poll-timeout`). If it times out, the CLI exits 1 but does not cancel anything; keep polling with `cert show` and fetch the files with `cert download`.
 
+If you pass `--chain-out` or `--fullchain-out` and that file cannot be written (for example the chain fetch fails), the command exits 1 after saving the leaf, and the error gives the `cert download` command to fetch the chain later. Without those flags a missing chain file is only a warning.
+
+Auto-renewal is on by default. To turn it off at issuance, pass `--auto-renew=false` (CLI v0.8.1 and later). Always use the `=` form: `--auto-renew false` with a space turns it on.
+
 ### Issue, poll, download (scripted)
 
 Without `--wait`, only the key and CSR are written. Poll the status and download when it reaches `issued`:
@@ -175,32 +180,58 @@ To recover:
 # 1. Fix the CNAME and confirm it is in place
 krakenkey domain check example.com --resolver 1.1.1.1
 
-# 2. Retry the same certificate (same CSR and key) and wait
-krakenkey cert retry <cert-id> --wait
-
-# 3. Write the files (retry does not write them)
-krakenkey cert download <cert-id> --format fullchain --out ./example.com.fullchain.crt
-krakenkey cert download <cert-id> --out ./example.com.crt
+# 2. Retry the same certificate (same CSR and key), wait, and save the files
+krakenkey cert retry <cert-id> --wait \
+  --out ./example.com.crt --fullchain-out ./example.com.fullchain.crt
 ```
 
-The private key from the original `cert issue` stays valid, because retry reuses the same CSR.
+The private key from the original `cert issue` stays valid, because retry reuses the same CSR. `retry --wait` writes the certificate, chain and full chain once issuance finishes (default names `<cn>.crt`, `<cn>.chain.crt`, `<cn>.fullchain.crt`), so no `cert download` is needed. If it fails again, nothing is written and it exits 1 with the reason. CLI releases before v0.7.1 wrote nothing after `retry --wait`; with those, run `cert download` afterward.
 
 ## 6. Renewal
 
 New certificates have auto-renewal on by default. To renew by hand:
 
 ```bash
-krakenkey cert renew 42 --wait
-
-# renew does not write files; fetch the new cert
-krakenkey cert download 42 --format fullchain --out ./example.com.fullchain.crt
+krakenkey cert renew 42 --wait \
+  --out ./example.com.crt --fullchain-out ./example.com.fullchain.crt
 ```
 
-Renewal reuses the stored CSR, so the existing private key keeps working.
+Renewal reuses the stored CSR, so the existing private key keeps working. With `--wait`, the renewed certificate, chain and full chain are written once the renewal finishes, replacing the files already there, and `--output json` prints the renewed certificate record. Without `--wait`, nothing is written; poll `cert show` until the status is back to `issued` with no `renewalFailedAt`, then use `cert download`. CLI releases before v0.7.0 wrote nothing after `renew --wait` either.
 
-When the account's concurrent pending slots are full (for example many certificates renewing at once), the renewal is accepted and waits its turn, starting on its own as earlier requests finish; the status is `renewing` the whole time. `--wait` keeps polling, so for a large batch raise `--poll-timeout` rather than running `renew` again. While a renewal is running or waiting, `cert renew` without `--if-due` fails with the API's `409` (exit 1); with `--if-due` the API answers `200` with `"skipped": true, "reason": "in_progress"` and `"queued"`, and the CLI treats it as a skip and exits 0. CLI v0.8.2 and later print that a renewal is already running (or waiting for a free slot), pass `reason` and `queued` through with `--output json`, and with `--wait` wait for that renewal like one they started, then save the certificate or exit 1 if it failed; older releases say the certificate is not due and don't wait.
+When the account's concurrent pending slots are full (for example many certificates renewing at once), the renewal is accepted and waits its turn, starting on its own as earlier requests finish; the status is `renewing` the whole time and the JSON response has `"queued": true`. `--wait` keeps polling, so for a large batch raise `--poll-timeout` rather than running `renew` again. While a renewal is running or waiting, `cert renew` without `--if-due` fails with the API's `409` (exit 1).
 
-A renewal that fails while the certificate is still valid keeps the current certificate: the status goes back to `issued` with `renewalFailedAt` set and the error in `failureReason`, and the files you already have keep working. CLI releases before v0.8.2 treat that `issued` as done, so `cert renew --wait` and `cert retry --wait` can exit 0 and save the current certificate again after a failed renewal. With those versions, check `krakenkey --output json cert show 42` after `--wait`: a set `renewalFailedAt` (or an unchanged certificate) means the renewal failed. CLI v0.8.2 and later report it as a failure. Fix the cause and run `cert renew` again (or `cert retry`); `--if-due` skips until the next automatic attempt (`renewAfter`), at most 20 hours after the failure and sooner close to expiry.
+### Scheduled renewal with `--if-due`
+
+For cron jobs and systemd timers, use `--if-due`. The API then renews only when the certificate is inside the plan's renewal window; otherwise it skips, nothing is written, and the command exits 0. Pass explicit output paths, because the default `./<cn>.crt` paths depend on the working directory.
+
+```bash
+krakenkey --output json cert renew 42 --if-due --wait \
+  --out /etc/ssl/krakenkey/example.crt \
+  --fullchain-out /etc/ssl/krakenkey/example.fullchain.crt
+```
+
+What the JSON output looks like:
+
+| Case | Output |
+|------|--------|
+| Not due | `{"id": 42, "status": "issued", "skipped": true, "reason": "not_due", "expiresAt": "...", "renewalWindowDays": 30}`. Never polled, even with `--wait` |
+| Not due, last renewal failed recently | As above, plus `"retryAfter": "..."`: `--if-due` skips until then. Renew without `--if-due` to try sooner |
+| Renewal already running or waiting | `{"id": 42, "status": "renewing", "skipped": true, "reason": "in_progress", "queued": ...}`; no second renewal is started. With `--wait` the CLI waits for that renewal instead and prints the certificate (or exits 1 if it failed) |
+| Renewed | With `--wait`, the renewed certificate record. Without it, the renew response with `"skipped": false` |
+
+Branch on `skipped` and `reason`, not on text output. Text mode prints a note instead, such as `Certificate 42 is not due for renewal (expires 2026-12-01, renewal window 30 days)` or `A renewal of certificate 42 is already running; not starting another`. An API without `ifDue` support renews anyway, and the CLI prints a note saying so. CLI releases before v0.8.2 report an `in_progress` skip as "not due" and do not wait for it.
+
+### Failed renewals
+
+A renewal that fails while the certificate is still valid keeps the current certificate: the status goes back to `issued` with `renewalFailedAt` set and the error in `failureReason`, and the files you already have keep working. `cert renew --wait` and `cert retry --wait` then write nothing and exit 1:
+
+```text
+Error: renewal failed for certificate 42: <reason>; the current certificate is still in place (expires 2026-11-20)
+```
+
+`cert show 42` prints `Renewal: failed <time>, current certificate kept` and a `Reason:` line (`renewalFailedAt` and `failureReason` in JSON). Fix the cause, then run `cert retry 42 --wait` (or `cert renew 42 --wait`); `--if-due` skips until the next automatic attempt (`retryAfter` in the skip response). A renewal whose certificate had already expired ends `failed` instead, which `--wait` also reports with exit 1.
+
+CLI releases before v0.8.2 treat the kept `issued` certificate as done, so `cert renew --wait` and `cert retry --wait` can exit 0 and save the current certificate again after a failed renewal. With those versions, check `krakenkey --output json cert show 42` after `--wait`: a set `renewalFailedAt` (or an unchanged certificate) means the renewal failed.
 
 ## 7. Certificate Management
 
@@ -215,7 +246,8 @@ krakenkey cert show 42
 # Download a specific format: cert (default), chain, or fullchain
 krakenkey cert download 42 --format chain --out ./example.com.chain.crt
 
-# Turn auto-renewal off or on (use the = form)
+# Turn auto-renewal off or on. Use the = form: "--auto-renew false" with a
+# space turns it ON, because the false is read as a separate argument
 krakenkey cert update 42 --auto-renew=false
 krakenkey cert update 42 --auto-renew=true
 
@@ -263,8 +295,10 @@ The CLI does not display scan results. Read them in the dashboard or through the
 ## 9. API Key Management
 
 ```bash
-krakenkey auth keys list
+krakenkey --output json auth keys list
 ```
+
+The text table has ID, Name, Access, Created, Expires and Last used columns. Access is `full`, a dashboard preset (`read-only`, `cert-renewal`, `probe`) or `custom: <scopes>`, followed by any domain, certificate or IP limits. The JSON adds `lastUsedAt`, `lastUsedIp`, `scopes`, `allowedDomainIds`, `allowedCertIds` and `allowedIps` (`null` when not limited).
 
 API keys can't create or delete keys: the API answers `auth keys create` and `auth keys delete` with a 403 unless the caller has a dashboard session, and the CLI only ever has a key. To get a key for another machine or a CI job, ask the user to create it under **API Keys** in the dashboard (app.krakenkey.io/dashboard/api-keys), or run `krakenkey auth login --web` on that machine and have the user approve it. Revoking a key is also done in the dashboard.
 
@@ -274,6 +308,6 @@ API keys can't create or delete keys: the API answers `auth keys create` and `au
 # Profile and resource counts
 krakenkey account show
 
-# Subscription plan, status, and period end
+# Subscription plan, status, period end, and cancellation state (not plan limits)
 krakenkey account plan
 ```
