@@ -12,11 +12,11 @@ The renewal window is set by plan: certificates on the free Starter plan are ren
 
 ### No certificate download endpoint
 
-Issued certificates are returned inline with the certificate record via `GET /certs/tls/:id`. There is no dedicated download endpoint that returns the PEM file directly with appropriate `Content-Type` and `Content-Disposition` headers.
+PEM data is returned as JSON fields: `crtPem` (leaf) and `chainPem` (intermediates) in the certificate record from `GET /certs/tls/:id`, and `fullChainPem` (leaf plus intermediates) from `GET /certs/tls/:id/chain`. There is no download endpoint that returns a PEM file directly with appropriate `Content-Type` and `Content-Disposition` headers. The CLI (`krakenkey cert download`) and the GitHub Action write the files from these fields.
 
 ### No real-time status updates
 
-Certificate issuance progress is only available via polling `GET /certs/tls/:id`. There are no WebSocket or Server-Sent Events endpoints for push-based status updates.
+There are no WebSocket or Server-Sent Events endpoints for push-based status updates. Alert channels (Slack, Teams, signed webhooks) receive outcome events such as `cert.issued`, `cert.renewed` and `cert.failed`, but intermediate states (`issuing`, `renewing`, a renewal waiting for a pending slot) are only visible by polling `GET /certs/tls/:id`.
 
 ---
 
@@ -38,9 +38,9 @@ CSRs using EdDSA key types (Ed25519, Ed448) are not supported. Only RSA and ECDS
 
 The OIDC login flow does not implement refresh tokens. When the session token expires, the user must re-authenticate through the full login flow.
 
-### No proactive API key expiry cleanup
+### No warning before an API key expires
 
-Expired API keys are rejected at validation time, but there is no background job to notify users about upcoming or recently expired keys.
+Short-lived keys (from a GitHub Actions OIDC exchange or issued to a connector) are deleted by an hourly job once they have been expired for an hour, and revoked keys are deleted 30 days after revocation. When an expired dashboard or CLI key is presented, the request is refused and the owner gets a security email, at most once per key per day. There is no warning before a key expires, and expired dashboard and CLI keys are not deleted: they stay in the key list and count toward the plan's API key limit until the user deletes them.
 
 ---
 

@@ -1,21 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "name": "krakenkey-cli",
-  "description": "Tools for using the KrakenKey CLI (v0.6.0) for TLS certificate management and endpoint monitoring. Global flags must come before the command (krakenkey --output json cert list); flags placed after the command are not treated as global flags.",
-  "version": "0.6.0",
+  "description": "Tools for using the KrakenKey CLI (v0.8.2) for TLS certificate management and endpoint monitoring. Global flags must come before the command (krakenkey --output json cert list); flags placed after the command are not treated as global flags. --help on any command or subcommand prints its usage and exits 0. An unknown flag exits 1, including on commands that take no flags (auth status, auth logout, auth keys list, domain list, account show, account plan, endpoint list, endpoint probes). Boolean flags that take a value (--auto-renew) need the = form: --auto-renew=false",
+  "version": "0.8.2",
   "binary": "krakenkey",
   "global_flags": {
     "--api-url": { "type": "string", "env": "KK_API_URL", "default": "https://api.krakenkey.io", "description": "API base URL" },
     "--api-key": { "type": "string", "env": "KK_API_KEY", "description": "API key (kk_...). Overrides the env var and config file" },
-    "--output": { "type": "string", "enum": ["text", "json"], "env": "KK_OUTPUT", "default": "text", "description": "Output format. json prints indented JSON on stdout and errors as {\"error\":\"...\"} on stderr" },
+    "--output": { "type": "string", "enum": ["text", "json"], "env": "KK_OUTPUT", "default": "text", "description": "Output format. json prints indented JSON on stdout, errors as {\"error\":\"...\"} and warnings as {\"warning\":\"...\"} on stderr. Informational notes (such as the --if-due skip message) are not printed in json mode; read the JSON fields instead" },
     "--no-color": { "type": "boolean", "description": "Disable colored output. Setting the NO_COLOR env var has the same effect" },
     "--verbose": { "type": "boolean", "description": "Accepted but currently has no effect" },
-    "--version": { "type": "boolean", "description": "Print version and exit" }
+    "--version": { "type": "boolean", "description": "Print version and exit. Use this rather than the version command when other global flags are present" }
   },
   "tools": [
     {
       "name": "auth_login",
-      "description": "Save an API key to the config file (~/.config/krakenkey/config.yaml, mode 0600) after checking it against the API. With --web, no key is needed: the CLI prints an approval link (app.krakenkey.io/device?code=...) and a short code to stderr, waits up to 10 minutes for the user to approve in the dashboard (which also works for sign-up), then saves the new key, named 'CLI login: <hostname>'. Run --web in the background and pass the link to the user. Without --web or --api-key it prompts on stdin",
+      "description": "Save an API key to the config file (~/.config/krakenkey/config.yaml, mode 0600) after checking it against the API. With --web, no key is needed: the CLI prints an approval link (app.krakenkey.io/device?code=...) and a short code to stderr, waits until the user approves in the dashboard (which also works for sign-up) or the request expires (the CLI prints how long; 10 minutes today), then saves the new key, named 'CLI login: <hostname>'. Run --web in the background and pass the link to the user. A denied or expired request exits 2. With --output json, --web prints {\"keyId\", \"keyName\"} on stdout; --api-key prints nothing on success. Without --web or --api-key it prompts on stdin. Passing both --api-key and --web exits 5",
       "command": "auth login",
       "flags": {
         "--api-key": { "type": "string", "required": false, "description": "API key to save (prompted interactively if neither this nor --web is given)" },
@@ -26,25 +26,25 @@
     },
     {
       "name": "auth_logout",
-      "description": "Remove the stored API key from the config file. Does not unset KK_API_KEY",
+      "description": "Remove the stored API key from the config file. Does not unset KK_API_KEY. Prints nothing on success with --output json",
       "command": "auth logout",
       "example": "krakenkey auth logout"
     },
     {
       "name": "auth_status",
-      "description": "Show the current user, email, plan, and resource counts (domains, certificates, API keys). Exits 5 if no API key is configured",
+      "description": "Show the current user, email, plan, and resource counts (domains, certificates, API keys). JSON output is the profile ({id, username, email, displayName, plan, createdAt, resourceCounts}). Exits 5 if no API key is configured",
       "command": "auth status",
       "example": "krakenkey auth status"
     },
     {
       "name": "auth_keys_list",
-      "description": "List API keys in a table (ID, Name, Created, Expires)",
+      "description": "List API keys in a table (ID, Name, Access, Created, Expires, Last used). Access is full, a dashboard preset (read-only, cert-renewal, probe) or custom: <scopes>, followed by any domain, certificate or IP limits, e.g. 'cert-renewal (1 domain; IPs 203.0.113.7)'. JSON output passes through lastUsedAt, lastUsedIp, scopes, allowedDomainIds, allowedCertIds and allowedIps (null when not limited). Older APIs return none of these, and those keys show as full. Creating and deleting keys needs a dashboard session: the API refuses auth keys create and auth keys delete from an API key with 403 (exit 1), so they are not offered as tools here",
       "command": "auth keys list",
       "example": "krakenkey auth keys list"
     },
     {
       "name": "domain_add",
-      "description": "Register a domain and print the DNS records it needs: the ownership TXT (name: the domain itself, value: krakenkey-site-verification=...) and the domain's _acme-challenge CNAME. JSON output adds dnsRecords: [{type, name, value}]. Other names on a certificate (e.g. www) need their own CNAME; domain_check lists and checks them",
+      "description": "Register a domain and print the DNS records it needs: the ownership TXT (name: the domain itself, value: krakenkey-site-verification=...) and the domain's _acme-challenge CNAME (target: the name with dots as dashes under acme.krakenkey.io, or KK_ACME_ZONE if set). JSON output is the domain record plus dnsRecords: [{type, name, value}]. Other names on a certificate (e.g. www) need their own CNAME; domain_check lists and checks them",
       "command": "domain add",
       "args": ["hostname"],
       "example": "krakenkey domain add example.com"
@@ -64,11 +64,11 @@
     },
     {
       "name": "domain_check",
-      "description": "Check the DNS records for the names on a certificate: one _acme-challenge CNAME per name (a wildcard shares its parent's record) and, when the API key works, the ownership TXT of the registered domain covering them. Each record is ok, missing, wrong (points elsewhere; found shows the current target), conflict (TXT records sit where the CNAME must go), unregistered (no registered domain covers the name) or skipped (no API key, TXT not checked). Exits 1 until every record is in place. JSON: {ready, records: [{type, name, expected, found, status, detail}]}",
+      "description": "Check the DNS records for the names on a certificate: one _acme-challenge CNAME per name (a wildcard shares its parent's record) and, when the API key works, the ownership TXT of the registered domain covering them (a domain that is already verified reports ok without a DNS lookup). Each record is ok, missing, wrong (points elsewhere; found shows the current target), conflict (TXT records sit where the CNAME must go), unregistered (no registered domain covers the name) or skipped (no API key or the domain list could not be read, TXT not checked). Exits 1 until every record is in place; with --wait, a timeout prints the last result and exits 1. JSON: {ready, records: [{type, name, expected, found, status, detail}]}. KK_ACME_ZONE overrides the acme.krakenkey.io challenge zone",
       "command": "domain check",
       "args": ["name..."],
       "flags": {
-        "--resolver": { "type": "string", "required": false, "default": "system resolver", "description": "DNS server to query, e.g. 1.1.1.1 (host or host:port)" },
+        "--resolver": { "type": "string", "required": false, "default": "system resolver", "description": "DNS server to query, e.g. 1.1.1.1 (host or host:port; port 53 if omitted)" },
         "--wait": { "type": "boolean", "required": false, "default": false, "description": "Re-check until every record is in place" },
         "--poll-interval": { "type": "string", "required": false, "default": "30s", "description": "How often to re-check (Go duration)" },
         "--poll-timeout": { "type": "string", "required": false, "default": "15m", "description": "Maximum time to wait (Go duration)" }
@@ -84,7 +84,7 @@
     },
     {
       "name": "domain_delete",
-      "description": "Delete a registered domain",
+      "description": "Delete a registered domain. Prints nothing on success with --output json",
       "command": "domain delete",
       "args": ["id"],
       "example": "krakenkey domain delete <uuid>"
@@ -117,7 +117,7 @@
     },
     {
       "name": "endpoint_scan",
-      "description": "Request an on-demand TLS scan of an endpoint. The CLI does not display scan results; read them in the dashboard or via the API (GET /endpoints/:id/results)",
+      "description": "Request an on-demand TLS scan of an endpoint. The CLI does not display scan results (its message points to endpoint show, which does not show them either); read them in the dashboard or via the API (GET /endpoints/:id/results)",
       "command": "endpoint scan",
       "args": ["id"],
       "example": "krakenkey endpoint scan <uuid>"
@@ -144,7 +144,7 @@
     },
     {
       "name": "endpoint_delete",
-      "description": "Delete an endpoint",
+      "description": "Delete an endpoint. Prints nothing on success with --output json",
       "command": "endpoint delete",
       "args": ["id"],
       "example": "krakenkey endpoint delete <uuid>"
@@ -158,7 +158,7 @@
     },
     {
       "name": "endpoint_probe_remove",
-      "description": "Remove a connected probe from an endpoint",
+      "description": "Remove a connected probe from an endpoint. Prints nothing on success with --output json",
       "command": "endpoint probe remove",
       "args": ["endpoint-id", "probe-id"],
       "example": "krakenkey endpoint probe remove <uuid> <probe-id>"
@@ -172,14 +172,14 @@
     },
     {
       "name": "endpoint_region_remove",
-      "description": "Remove a hosted probe region from an endpoint",
+      "description": "Remove a hosted probe region from an endpoint. Prints nothing on success with --output json",
       "command": "endpoint region remove",
       "args": ["endpoint-id", "region"],
       "example": "krakenkey endpoint region remove <uuid> us-east-1"
     },
     {
       "name": "cert_issue",
-      "description": "Generate a private key and CSR locally, submit the CSR, and optionally wait for issuance. The private key never leaves the machine. The CN is always included as a SAN. Key (0600) and CSR are written immediately; cert, chain, and fullchain files are written only with --wait. Every name in the CSR needs a verified domain and an _acme-challenge CNAME, or issuance fails. With --wait, a failed certificate exits 1 and the error ends with the API's failure reason",
+      "description": "Generate a private key and CSR locally, submit the CSR, and optionally wait for issuance. The private key never leaves the machine. The CN is always included as a SAN. Key (0600) and CSR are written immediately; cert, chain, and fullchain files are written only with --wait. Every name in the CSR needs a verified domain and an _acme-challenge CNAME, or issuance fails. JSON output is {id, status} without --wait and the issued certificate record with it. With --wait, a failed certificate exits 1 and the error ends with the API's failure reason, and a --wait timeout exits 1 without cancelling the request. If you passed --chain-out or --fullchain-out and that file cannot be written, the command exits 1 after saving the leaf, and the error gives the cert download command to fetch it later; without those flags a missing chain is only a warning. Errors from the submit request are wrapped, so a 401, 404 or 429 at that step exits 1",
       "command": "cert issue",
       "flags": {
         "--domain": { "type": "string", "required": true, "description": "Primary domain (CN)" },
@@ -195,7 +195,7 @@
         "--out": { "type": "string", "required": false, "default": "./<domain>.crt", "description": "Leaf certificate output path (written with --wait)" },
         "--chain-out": { "type": "string", "required": false, "default": "./<domain>.chain.crt", "description": "Intermediate chain output path (written with --wait)" },
         "--fullchain-out": { "type": "string", "required": false, "default": "./<domain>.fullchain.crt", "description": "Leaf + intermediates output path (written with --wait). Most web servers want this file" },
-        "--auto-renew": { "type": "boolean", "required": false, "default": false, "description": "Explicitly enable auto-renewal after submitting. The API already enables auto-renewal on new certificates; use cert update --auto-renew=false to turn it off" },
+        "--auto-renew": { "type": "boolean", "required": false, "default": true, "description": "Three states. Not given: the API default (on) applies. --auto-renew or --auto-renew=true: set on explicitly. --auto-renew=false: turned off with an update right after the CSR is submitted (CLI v0.8.1 and later; older releases ignore false). Always use the = form: '--auto-renew false' with a space sets it on. If the update fails, the error and the cert update command to retry are printed and the command still exits 0" },
         "--wait": { "type": "boolean", "required": false, "default": false, "description": "Poll until the certificate is issued, failed, or revoked, then write the output files" },
         "--poll-interval": { "type": "string", "required": false, "default": "15s", "description": "How often to poll for status (Go duration)" },
         "--poll-timeout": { "type": "string", "required": false, "default": "10m", "description": "Maximum time to wait (Go duration)" }
@@ -204,14 +204,14 @@
     },
     {
       "name": "cert_submit",
-      "description": "Submit an existing CSR PEM file for issuance and optionally wait. Output file names default to the CSR's CN (or the cert ID if there is no CN). With --wait, a failed certificate exits 1 and the error ends with the API's failure reason",
+      "description": "Submit an existing CSR PEM file for issuance and optionally wait. Output file names default to the CSR's CN (or the cert ID if there is no CN). JSON output is {id, status} without --wait and the issued certificate record with it. With --wait, a failed certificate exits 1 and the error ends with the API's failure reason. A chain file you asked for with --chain-out or --fullchain-out that cannot be written exits 1 after the leaf is saved; otherwise a missing chain is a warning. Errors from the submit request are wrapped, so a 401, 404 or 429 at that step exits 1",
       "command": "cert submit",
       "flags": {
         "--csr": { "type": "string", "required": true, "description": "Path to CSR PEM file" },
         "--out": { "type": "string", "required": false, "default": "./<cn>.crt", "description": "Leaf certificate output path (written with --wait)" },
         "--chain-out": { "type": "string", "required": false, "default": "./<cn>.chain.crt", "description": "Intermediate chain output path (written with --wait)" },
         "--fullchain-out": { "type": "string", "required": false, "default": "./<cn>.fullchain.crt", "description": "Leaf + intermediates output path (written with --wait)" },
-        "--auto-renew": { "type": "boolean", "required": false, "default": false, "description": "Explicitly enable auto-renewal after submitting" },
+        "--auto-renew": { "type": "boolean", "required": false, "default": true, "description": "Three states. Not given: the API default (on) applies. --auto-renew or --auto-renew=true: set on explicitly. --auto-renew=false: turned off with an update right after submitting (CLI v0.8.1 and later; older releases ignore false). Always use the = form: '--auto-renew false' with a space sets it on. If the update fails, the error and the cert update command to retry are printed and the command still exits 0" },
         "--wait": { "type": "boolean", "required": false, "default": false, "description": "Poll until the certificate is issued, failed, or revoked, then write the output files" },
         "--poll-interval": { "type": "string", "required": false, "default": "15s", "description": "How often to poll for status (Go duration)" },
         "--poll-timeout": { "type": "string", "required": false, "default": "10m", "description": "Maximum time to wait (Go duration)" }
@@ -220,7 +220,7 @@
     },
     {
       "name": "cert_list",
-      "description": "List certificates in a table (ID, Domain, Status, Expires, Auto-renew)",
+      "description": "List certificates in a table (ID, Domain, Status, Expires, Auto-renew). JSON output is an array of certificate records",
       "command": "cert list",
       "flags": {
         "--status": { "type": "string", "required": false, "enum": ["pending", "issuing", "issued", "failed", "renewing", "revoking", "revoked"], "description": "Filter by status" }
@@ -229,14 +229,14 @@
     },
     {
       "name": "cert_show",
-      "description": "Show certificate details. For issued certs, text output adds serial, issuer, validity, fingerprint, and each intermediate in the chain. JSON output is the certificate record (includes crtPem and chainPem). For failed certs, text output adds a Reason line and JSON includes failureReason",
+      "description": "Show certificate details. For issued certs, text output adds serial, issuer, validity, fingerprint, and each intermediate in the chain. JSON output is the CLI's copy of the certificate record: id, rawCsr, parsedCsr, crtPem, chainPem, status, expiresAt, lastRenewedAt, autoRenew, renewalCount, failureReason and renewalFailedAt (when set), createdAt, userId. Other API fields such as renewAfter and renewalQueuedAt are not included. For failed certs, text output adds a Reason line. For an issued cert whose last renewal failed, text output adds 'Renewal: failed <time>, current certificate kept' and the Reason line (CLI v0.8.2 and later)",
       "command": "cert show",
       "args": ["id"],
       "example": "krakenkey cert show 42"
     },
     {
       "name": "cert_download",
-      "description": "Write the PEM of an issued certificate to a file. Fails if the certificate is not issued. JSON output is {\"path\": ..., \"format\": ...}",
+      "description": "Write the PEM of an issued certificate to a file. Fails if the certificate is not issued. JSON output is {\"path\": ..., \"format\": ...}. Not needed after issue, submit, renew or retry with --wait, which save the files themselves",
       "command": "cert download",
       "args": ["id"],
       "flags": {
@@ -247,19 +247,23 @@
     },
     {
       "name": "cert_renew",
-      "description": "Trigger renewal of a certificate. Renewal reuses the stored CSR, so the existing private key stays valid. Does not write files; run cert download afterward. With --wait, a failed certificate exits 1 and the error ends with the API's failure reason. A renewal that fails while the current certificate is still valid leaves it issued with renewalFailedAt and failureReason set; CLI v0.8.2 and later exit 1 for that too ('renewal failed for certificate <id>: <reason>; the current certificate is still in place'), older ones exit 0",
+      "description": "Trigger renewal of a certificate. Renewal reuses the stored CSR, so the existing private key stays valid (the CLI has no option to send a new CSR). Without --wait nothing is written and JSON output is the renew response ({id, status}, plus queued: true when the renewal waits for a free pending slot). With --wait it polls until the renewal finishes, then writes the renewed certificate, chain and full chain to the output paths (replacing existing files), and JSON output is the renewed certificate record. A queued renewal stays renewing until a slot frees up; --wait keeps polling, so raise --poll-timeout instead of running renew again. While a renewal runs or waits, renew without --if-due fails with the API's 409 (exit 1). With --wait, a failed renewal writes nothing and exits 1 with the reason: either the status is failed, or the certificate stayed issued with renewalFailedAt set ('renewal failed for certificate <id>: <reason>; the current certificate is still in place (expires <date>)', CLI v0.8.2 and later; older releases exit 0 and save the old certificate again). With --if-due the API renews only inside the plan's renewal window and otherwise skips, and the command exits 0. A not_due skip never polls, even with --wait; JSON is {id, status, skipped: true, reason: \"not_due\", expiresAt, renewalWindowDays}, plus retryAfter when the last renewal failed recently and --if-due waits until then. An in_progress skip (a renewal is already running or waiting) does not start another; JSON is {id, status, skipped: true, reason: \"in_progress\", queued}, and with --wait the CLI waits for that renewal like one it started, then saves the files or exits 1 if it failed (CLI v0.8.2 and later). A renewal that goes ahead has skipped: false. An API without ifDue support renews anyway, and the CLI prints a note saying so. Chain files passed explicitly with --chain-out or --fullchain-out that cannot be written exit 1 after the leaf is saved",
       "command": "cert renew",
       "args": ["id"],
       "flags": {
-        "--wait": { "type": "boolean", "required": false, "default": false, "description": "Poll until renewal finishes" },
+        "--if-due": { "type": "boolean", "required": false, "default": false, "description": "Only renew if the certificate is inside the plan's renewal window and not already renewing; otherwise exit 0. Safe for cron and systemd timers. With --wait, a renewal already running is waited for" },
+        "--out": { "type": "string", "required": false, "default": "./<cn>.crt", "description": "Leaf certificate output path (written with --wait)" },
+        "--chain-out": { "type": "string", "required": false, "default": "./<cn>.chain.crt", "description": "Intermediate chain output path (written with --wait)" },
+        "--fullchain-out": { "type": "string", "required": false, "default": "./<cn>.fullchain.crt", "description": "Leaf + intermediates output path (written with --wait)" },
+        "--wait": { "type": "boolean", "required": false, "default": false, "description": "Poll until the renewal finishes, then save the renewed certificate files" },
         "--poll-interval": { "type": "string", "required": false, "default": "15s", "description": "How often to poll for status (Go duration)" },
         "--poll-timeout": { "type": "string", "required": false, "default": "10m", "description": "Maximum time to wait (Go duration)" }
       },
-      "example": "krakenkey cert renew 42 --wait"
+      "example": "krakenkey --output json cert renew 42 --if-due --wait --out /etc/ssl/krakenkey/example.crt --fullchain-out /etc/ssl/krakenkey/example.fullchain.crt"
     },
     {
       "name": "cert_revoke",
-      "description": "Revoke an issued certificate",
+      "description": "Revoke an issued certificate. JSON output is {id, status}. The status starts as revoking; poll cert show until it is revoked",
       "command": "cert revoke",
       "args": ["id"],
       "flags": {
@@ -269,29 +273,32 @@
     },
     {
       "name": "cert_retry",
-      "description": "Retry a failed issuance with the same CSR, for example after fixing a missing _acme-challenge CNAME. On an issued certificate whose last renewal failed (renewalFailedAt set), retry renews it again. Does not write files; run cert download afterward. With --wait, a failed certificate exits 1 and the error ends with the API's failure reason; with CLI v0.8.2 and later, so does a renewal that failed again while the certificate stayed issued",
+      "description": "Retry a failed issuance with the same CSR, for example after fixing a missing _acme-challenge CNAME. On an issued certificate whose last renewal failed (renewalFailedAt set), retry renews it again. Without --wait nothing is written and JSON output is {id, status}, plus queued when a renewal waits for a free slot. With --wait it polls until issuance finishes, then writes the certificate, chain and full chain like cert issue --wait (CLI v0.7.1 and later), and JSON output is the certificate record. If it fails again, nothing is written and it exits 1 with the reason: 'certificate <id> issuance failed after retry: <reason>', or, when the certificate stayed issued, 'renewal failed again for certificate <id> after retry: <reason>; the current certificate is still in place' (CLI v0.8.2 and later)",
       "command": "cert retry",
       "args": ["id"],
       "flags": {
-        "--wait": { "type": "boolean", "required": false, "default": false, "description": "Poll until issuance finishes" },
+        "--out": { "type": "string", "required": false, "default": "./<cn>.crt", "description": "Leaf certificate output path (written with --wait)" },
+        "--chain-out": { "type": "string", "required": false, "default": "./<cn>.chain.crt", "description": "Intermediate chain output path (written with --wait)" },
+        "--fullchain-out": { "type": "string", "required": false, "default": "./<cn>.fullchain.crt", "description": "Leaf + intermediates output path (written with --wait)" },
+        "--wait": { "type": "boolean", "required": false, "default": false, "description": "Poll until issuance or renewal finishes, then save the certificate files" },
         "--poll-interval": { "type": "string", "required": false, "default": "15s", "description": "How often to poll for status (Go duration)" },
         "--poll-timeout": { "type": "string", "required": false, "default": "10m", "description": "Maximum time to wait (Go duration)" }
       },
-      "example": "krakenkey cert retry 42 --wait"
+      "example": "krakenkey cert retry 42 --wait --fullchain-out ./example.com.fullchain.crt"
     },
     {
       "name": "cert_update",
-      "description": "Update certificate settings. Currently only auto-renewal",
+      "description": "Update certificate settings. Currently only auto-renewal, so always pass --auto-renew. JSON output is the updated certificate record",
       "command": "cert update",
       "args": ["id"],
       "flags": {
-        "--auto-renew": { "type": "boolean", "required": false, "description": "Enable or disable auto-renewal. Pass the value with = (--auto-renew=true or --auto-renew=false)" }
+        "--auto-renew": { "type": "boolean", "required": false, "description": "Enable or disable auto-renewal. Pass the value with = (--auto-renew=true or --auto-renew=false); a bare --auto-renew means true, and '--auto-renew false' with a space also turns it on" }
       },
       "example": "krakenkey cert update 42 --auto-renew=false"
     },
     {
       "name": "cert_delete",
-      "description": "Delete a failed or revoked certificate record",
+      "description": "Delete a failed or revoked certificate record. Prints nothing on success with --output json",
       "command": "cert delete",
       "args": ["id"],
       "example": "krakenkey cert delete 42"
@@ -304,13 +311,13 @@
     },
     {
       "name": "account_plan",
-      "description": "Show subscription plan, status, current period end, and cancellation state",
+      "description": "Show subscription plan, status, current period end, cancellation state, and subscription date. Does not show plan limits. JSON: {plan, status, currentPeriodEnd, cancelAtPeriodEnd, createdAt}",
       "command": "account plan",
       "example": "krakenkey account plan"
     },
     {
       "name": "version",
-      "description": "Print the CLI version (krakenkey-cli <version>; dev for source builds without version injection)",
+      "description": "Print the CLI version as plain text (krakenkey-cli <version>, e.g. krakenkey-cli 0.8.2; dev for source builds without version injection). Only works as the first argument: with a global flag before it (krakenkey --output json version) it is an unknown command and exits 1, so use krakenkey --version there",
       "command": "version",
       "example": "krakenkey version"
     }

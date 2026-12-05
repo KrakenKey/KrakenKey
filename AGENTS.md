@@ -44,7 +44,7 @@ Production infrastructure (Terraform for AWS and Cloudflare, Docker Compose, dep
 | Frontend | React 19, Vite 7, Tailwind 4, Axios |
 | Database | PostgreSQL 18 |
 | Cache/Queue | Redis 8.6 |
-| Auth | Authentik (OIDC) + API keys (`kk_` prefix) + Service keys (`kk_svc_` prefix) + GitHub Actions OIDC exchange |
+| Auth | Authentik (OIDC, with optional Microsoft account sign-in) + API keys (`kk_` prefix) + Service keys (`kk_svc_` prefix) + GitHub Actions OIDC exchange |
 | API Docs | Swagger/OpenAPI (available at `/swagger-json`) |
 | Marketing | Astro 5, custom CSS |
 | CLI | Go 1.26, manual flag-based routing |
@@ -134,7 +134,7 @@ OpenAPI spec: `GET /swagger-json` (always available). Swagger UI: `GET /swagger`
 
 Five methods, all via `Authorization: Bearer <token>`:
 
-1. **JWT** -- obtained through Authentik OAuth flow (`/auth/login` -> callback -> JWT)
+1. **JWT** -- obtained through Authentik OAuth flow (`/auth/login` -> callback -> JWT). `GET /auth/login?source=microsoft` goes straight to Microsoft sign-in (work, school or personal account) and creates the KrakenKey account on first sign-in; `GET /auth/connect?source=microsoft` has the user sign in to an existing account first, then links the Microsoft account to it. The dashboard shows the Microsoft buttons only when `KK_MICROSOFT_LOGIN_ENABLED` is `true`.
 2. **User API Key** -- persistent keys prefixed `kk_`, created in the dashboard or through the browser login (`/auth/device/*`, `krakenkey auth login --web`). Used by CLI and connected probes. A key can be limited to scopes (for example `certs:read`, `certs:renew`, `account:read`) and to specific domains, certificates and source IPs; keys without limits keep full access.
 3. **Service Key** -- internal keys prefixed `kk_svc_`, for hosted probe infrastructure. Seeded from `KK_PROBE_API_KEY` env var.
 4. **GitHub Actions OIDC** -- a workflow exchanges its OIDC token at `POST /auth/github-oidc` for a short-lived `kk_` key. The token must match a trust policy the user created (repository id, allowed refs, scopes, allowed certificates). cert-action does this when no `api-key` input is set.
@@ -142,16 +142,19 @@ Five methods, all via `Authorization: Bearer <token>`:
 
 The probe endpoints (`/probes/*`) accept either user API keys or service keys (dual auth). All other authenticated endpoints accept JWT or user API keys, except those marked "JWT only": API keys get `403` there (`@SessionOnly()`, enforced in `JwtOrApiKeyGuard`), so a key can't create or delete keys, change or delete the user, write to organizations, or start billing changes. A request made with an API key is never treated as admin. The full list is pinned in `backend/src/auth/decorators/session-only.decorator.spec.ts`.
 
+In an organization each member has a role: `owner`, `admin`, `member` or `viewer`. Viewers are read-only: authenticated write routes return `403` for them, except those that only touch the caller's own credentials or account (API keys, trust policies, device login approval, revoking a connector, profile and user record), creating an organization, feedback, probe reports and connector reports. Billing actions (checkout, portal, upgrade and its preview, and linking or activating a marketplace purchase) are for the organization owner only (`403` for other members). The viewer exceptions are pinned in `backend/src/auth/decorators/roles.coverage.spec.ts`.
+
 ### Endpoints
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| GET | `/` | No | API status and version |
+| GET | `/` | No | API status, version and deployed `commit` |
 | GET | `/health` | No | Liveness check |
 | GET | `/health/readiness` | No | Readiness (DB, Redis, Authentik) |
 | GET | `/metrics` | No | Prometheus metrics; blocked at the proxy, scraped internally |
-| GET | `/auth/login` | No | Redirect to Authentik login |
+| GET | `/auth/login` | No | Redirect to Authentik login; `?source=microsoft` goes straight to Microsoft sign-in |
 | GET | `/auth/register` | No | Redirect to Authentik registration |
+| GET | `/auth/connect` | No | Redirect that links an external account (`?source=microsoft`) to the account the user signs in to |
 | GET | `/auth/logout-url` | No | Authentik end-session URL |
 | GET | `/auth/callback` | No | OAuth callback (returns tokens) |
 | GET | `/auth/profile` | Yes | Current user profile with resource counts |
@@ -177,7 +180,7 @@ The probe endpoints (`/probes/*`) accept either user API keys or service keys (d
 | GET | `/endpoints` | Yes | List monitored endpoints |
 | POST | `/endpoints` | Yes | Create monitored endpoint (plan limit enforced) |
 | GET | `/endpoints/:id` | Yes | Get endpoint details |
-| PATCH | `/endpoints/:id` | Yes | Update endpoint (sni, label, isActive) |
+| PATCH | `/endpoints/:id` | Yes | Update endpoint (sni, label, isActive; probeIds and hostedRegions replace the current assignments) |
 | DELETE | `/endpoints/:id` | Yes | Delete endpoint |
 | POST | `/endpoints/:id/regions` | Yes | Add hosted probe region (hosted endpoint limit by plan; 1 on Starter) |
 | DELETE | `/endpoints/:id/regions/:region` | Yes | Remove hosted probe region |
@@ -195,7 +198,7 @@ The probe endpoints (`/probes/*`) accept either user API keys or service keys (d
 | POST | `/certs/tls` | Yes | Submit CSR for issuance, or `{ names, managedBy: "connector" }` for a pending certificate a connector issues |
 | GET | `/certs/tls/:id` | Yes | Get certificate details |
 | GET | `/certs/tls/:id/details` | Yes | Get parsed cert details (issued only) |
-| GET | `/certs/tls/:id/chain` | Yes | Get intermediate chain details; `chainPem` and `fullChainPem` |
+| GET | `/certs/tls/:id/chain` | Yes | Get parsed leaf and intermediate details plus `fullChainPem` |
 | PATCH | `/certs/tls/:id` | Yes | Update cert (`autoRenew`, `managedBy`) |
 | POST | `/certs/tls/:id/renew` | Yes | Renew certificate; optional `csrPem` body rotates the key, `?ifDue=true` skips when not due; `202` when it waits for a free pending slot |
 | POST | `/certs/tls/:id/retry` | Yes | Retry failed issuance, or renew again after a failed renewal |
@@ -231,11 +234,21 @@ The probe endpoints (`/probes/*`) accept either user API keys or service keys (d
 | POST | `/organizations/:id/transfer-ownership` | JWT only | Transfer org ownership |
 | GET | `/billing/plans` | Yes | Plans and billing intervals (`month`, `year`) that can be bought |
 | POST | `/billing/checkout` | JWT only | Create Stripe checkout session (`plan`, `interval`) |
-| GET | `/billing/subscription` | Yes | Get subscription status, including billing `interval` |
+| GET | `/billing/subscription` | Yes | Get subscription status, including billing `interval`, `source`, `scheduledChange` and `graceEndsAt` |
 | POST | `/billing/portal` | JWT only | Create Stripe portal session; `flow: switch_interval` moves between monthly and yearly |
 | POST | `/billing/upgrade/preview` | Yes | Preview the prorated upgrade charge |
 | POST | `/billing/upgrade` | JWT only | Upgrade subscription (charged at once, prorated) |
 | POST | `/billing/webhook` | No | Stripe webhook (signature verified) |
+| GET | `/billing/marketplace/status` | No | Whether plans are sold through Microsoft Marketplace (`enabled`) |
+| POST | `/billing/marketplace/resolve` | JWT only | Look up a Microsoft Marketplace purchase from its landing page `token` |
+| POST | `/billing/marketplace/activate` | JWT only | Link a Microsoft Marketplace purchase to the account (or its organization) and activate it |
+| POST | `/billing/marketplace/webhook` | No | Microsoft Marketplace fulfillment webhook (Entra ID token verified) |
+| GET | `/billing/aws-marketplace/status` | No | Whether plans are sold through AWS Marketplace (`enabled`) |
+| GET | `/billing/aws-marketplace/register` | No | Static page for a browser that opens the fulfillment URL; also answers AWS's URL check |
+| POST | `/billing/aws-marketplace/register` | No | AWS Marketplace fulfillment URL: resolves the `x-amzn-marketplace-token` form field with AWS, then redirects (`303`) to the dashboard's `/aws-marketplace` page |
+| POST | `/billing/aws-marketplace/resolve` | JWT only | Look up a resolved AWS purchase by its `registration` id |
+| POST | `/billing/aws-marketplace/link` | JWT only | Link an AWS purchase to the account (or its organization) |
+| DELETE | `/billing/aws-marketplace/pending` | JWT only | Remove a linked AWS purchase still waiting for its entitlement (cancels nothing in AWS) |
 | POST | `/feedback` | Yes | Submit feedback |
 | GET | `/connectors` | Yes | List connectors (with deployment counts) |
 | POST | `/connectors` | JWT only | Create a connector; returns a one-time enrollment token |
@@ -252,6 +265,8 @@ The probe endpoints (`/probes/*`) accept either user API keys or service keys (d
 | DELETE | `/connectors/config` | Connector key | Delete the shared config summary |
 
 "Dual" auth means the endpoint accepts either a user API key (`kk_`) or a service key (`kk_svc_`). "OIDC" means the bearer token is a GitHub Actions OIDC token, not a KrakenKey credential. "Token" and "Signed" routes take no bearer: they carry an enrollment token or an Ed25519 signature in the body. "Connector key" means a short-lived key issued to a connector.
+
+The `/billing/marketplace/*` (Microsoft) and `/billing/aws-marketplace/*` routes serve the dashboard's `/marketplace` and `/aws-marketplace` landing pages and the marketplaces themselves, so they are left out of `/swagger-json`. Apart from the two `status` routes, `GET /billing/aws-marketplace/register` and `DELETE /billing/aws-marketplace/pending`, they return `404` unless the installation sells through that marketplace (`KK_MARKETPLACE_ENABLED`, `KK_AWS_MARKETPLACE_ENABLED`).
 
 ### Error Format
 
@@ -330,6 +345,16 @@ Plan ids are `free`, `pro`, `business` and `enterprise`. The free plan is called
 | Organization members (owner included) | no organizations | 3 | unlimited | unlimited |
 
 Counts are pooled across an organization's members. Every plan includes hosted monitoring: Starter gets one hosted endpoint, so it can try KrakenKey's hosted probes (US East today) without a probe of its own. `GET /probes/:probeId/config` returns each endpoint's `interval` from its owner's plan, and `POST /probes/report` skips results that arrive sooner than that (counted in `tooSoon`).
+
+### Billing
+
+A paid plan is billed by Stripe (checkout in the dashboard), Microsoft Marketplace or AWS Marketplace. `GET /billing/subscription` says which in `source` (`stripe`, `marketplace` for Microsoft, `aws_marketplace`), with the marketplace's own state in `marketplaceStatus`. A subscription a marketplace bills is changed or canceled there (Azure portal, AWS Marketplace console): `POST /billing/portal` and `POST /billing/upgrade` return `409` for it.
+
+An account, or the organization it belongs to, has at most one live subscription. `POST /billing/checkout` returns `409` when there already is one (upgrade it or use the billing portal instead), while its first payment is still processing, while a marketplace bills the account or a marketplace purchase is being activated or waits for AWS to confirm it, and when the same checkout was just started.
+
+A plan applies only once its first payment clears: a checkout paid by bank debit, or by a card waiting for authentication, leaves the subscription `incomplete` with Starter limits until Stripe activates it. After a failed renewal payment the subscription is `past_due` and keeps its paid limits for 14 days from the first failure (30 days when Microsoft suspends a Marketplace subscription); `pastDueSince` and `graceEndsAt` give the dates, and the owner gets one payment-failed email. It drops to Starter when the grace period ends, when the subscription becomes `unpaid`, or when it is canceled. An AWS Marketplace plan stops applying 24 hours after the end of its contract term unless AWS reports a renewal.
+
+`scheduledChange` (`plan`, `interval`, `effectiveAt`) reports a downgrade or a yearly-to-monthly switch that the billing portal scheduled for the end of the period. It is `null` when nothing is scheduled, for marketplace subscriptions, and when Stripe can't be reached; a pending cancellation shows in `cancelAtPeriodEnd` instead. An upgrade cancels the scheduled change (the preview says so in `cancelsScheduledChange`). `POST /billing/upgrade` charges the prorated amount at once and changes nothing when the payment fails (`402`); send the preview's `prorationDate` so the charge matches the preview.
 
 ### Certificate Lifecycle
 
@@ -474,7 +499,7 @@ Some errors are wrapped before they reach the exit handler (e.g. the submit step
 ## Key Patterns
 
 - **Environment variables**: all prefixed `KK_` (e.g., `KK_DB_HOST`, `KK_API_PORT`)
-- **Global guards**: JwtOrApiKeyGuard, TierAwareThrottlerGuard, RoleGuard, ServiceOrUserKeyGuard
+- **Guards**: TierAwareThrottlerGuard is global (`APP_GUARD`); JwtOrApiKeyGuard, RoleGuard and ServiceOrUserKeyGuard are applied per controller or route, so a route without them is unauthenticated
 - **Global pipe**: ValidationPipe (whitelist: true, transform: true -- strips unknown properties)
 - **Global filter**: HttpExceptionFilter (standard error format above)
 - **Migrations**: auto-run on startup (`migrationsRun: true`, `synchronize: false`)
@@ -483,7 +508,7 @@ Some errors are wrapped before they reach the exit handler (e.g. the submit step
 - **CSR generation**: client-side only (Web Crypto API in browser, Go crypto stdlib in CLI)
 - **Endpoint monitoring**: Go probe binary scans TLS endpoints; NestJS API receives and stores results
 - **Dual auth**: Probe endpoints accept user API keys or service keys via ServiceOrUserKeyGuard
-- **Cron jobs**: ARI renewal-info checks (hourly), expired short-lived key purge (hourly at :15), domain re-verification (2 AM), probe staleness detection (3 AM), old report and expired share link cleanup (3:30 AM), scan result retention cleanup (4 AM), revoked key purge (4:30 AM), cert expiry monitoring (6 AM), failed renewal retries (hourly), activation reminder emails (10 AM), stale connector check (hourly)
+- **Cron jobs**: ARI renewal-info checks (hourly), expired short-lived key purge (hourly at :15), domain re-verification (2 AM), probe staleness detection (3 AM), old report and expired share link cleanup (3:30 AM), scan result retention cleanup (4 AM), revoked key purge (4:30 AM), cert expiry monitoring (6 AM), failed renewal retries (hourly), activation reminder emails (10 AM), stale connector check (hourly), queued renewal starts and stuck request recovery (every minute), AWS Marketplace license reconcile (hourly at :25)
 - **Alerts**: notification events (including `deploy.failed` and `connector.stale` from connectors) go to email (per-user preferences) and to alert channels (Slack, Teams, HMAC-signed webhooks); outbound URLs pass the shared SSRF check in `common/net/ssrf.ts`
 
 ## Writing Style
@@ -495,6 +520,6 @@ When generating user-facing content: avoid em dashes, "delve", "leverage", "elev
 See [tools/](tools/) for structured skill definitions that AI agents can use:
 
 - **[krakenkey-api](tools/krakenkey-api/)** -- Tool definitions and workflows for the KrakenKey REST API, one tool per public route: certificate lifecycle and chain download, domain verification, endpoint monitoring, connected probes, public scan, organizations, users, and billing. OAuth redirects, the Stripe webhook, `/metrics`, and the routes only the connector calls (enroll, token, rotate, report) are intentionally left out.
-- **[krakenkey-cli](tools/krakenkey-cli/)** -- Tool definitions and workflows for the `krakenkey` CLI (v0.6.0). Covers all commands: auth, domain, cert, endpoint, account, and version.
+- **[krakenkey-cli](tools/krakenkey-cli/)** -- Tool definitions and workflows for the `krakenkey` CLI (v0.8.2). Covers all commands: auth, domain, cert, endpoint, account, and version.
 
 When the API or CLI changes, update the matching `tools/` files in the same release. The definitions are checked against `app` main and the latest `cli` release, so drift shows up as wrong paths or missing flags for agents.

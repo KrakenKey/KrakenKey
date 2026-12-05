@@ -1,6 +1,6 @@
 # KrakenKey CLI Tools for AI Agents
 
-Structured tool definitions for AI agents to use the `krakenkey` CLI (v0.6.0) for TLS certificate management and endpoint monitoring.
+Structured tool definitions for AI agents to use the `krakenkey` CLI (v0.8.2) for TLS certificate management and endpoint monitoring.
 
 ## Files
 
@@ -9,9 +9,15 @@ Structured tool definitions for AI agents to use the `krakenkey` CLI (v0.6.0) fo
 
 ## Installation
 
-Pre-built binaries are on [GitHub Releases](https://github.com/KrakenKey/cli/releases) for Linux and macOS (amd64, arm64) and Windows (amd64). Archives are named `krakenkey_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), for example `krakenkey_0.6.0_linux_amd64.tar.gz`.
-
 ```bash
+# Homebrew (macOS and Linux); update with `brew upgrade krakenkey`
+brew install krakenkey/tap/krakenkey
+
+# Debian/Ubuntu or RHEL/Fedora: .deb and .rpm packages (amd64, arm64) are attached
+# to each GitHub release and install the binary to /usr/bin/krakenkey
+sudo apt install ./krakenkey_<version>_linux_amd64.deb
+sudo dnf install ./krakenkey_<version>_linux_amd64.rpm
+
 # go install
 go install github.com/krakenkey/cli/cmd/krakenkey@latest
 
@@ -23,11 +29,13 @@ go build -o krakenkey ./cmd/krakenkey
 docker pull ghcr.io/krakenkey/cli:latest
 ```
 
-`krakenkey version` prints `krakenkey-cli <version>`. Source builds without `-ldflags "-X main.version=..."` report `dev`.
+Pre-built archives are on [GitHub Releases](https://github.com/KrakenKey/cli/releases) for Linux and macOS (amd64, arm64) and Windows (amd64). Names include the version, so there is no `releases/latest/download/krakenkey_linux_amd64.tar.gz`: archives are `krakenkey_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), for example `krakenkey_0.8.2_linux_amd64.tar.gz`, and `checksums.txt` covers the archives and packages.
+
+`krakenkey version` prints `krakenkey-cli <version>` (for example `krakenkey-cli 0.8.2`). Source builds without `-ldflags "-X main.version=..."` report `dev`. `version` only works as the first argument; with global flags in front, use `krakenkey --version`.
 
 ## Authentication
 
-Every API command needs a user API key (`kk_...`). Provide it one of three ways:
+Every API command needs a user API key (`kk_...`). Provide it one of four ways:
 
 ```bash
 # 1. Environment variable (good for CI and agents)
@@ -39,9 +47,15 @@ krakenkey --api-key kk_... domain list
 # 3. Save it to the config file (checked against the API before saving)
 krakenkey auth login --api-key kk_...
 krakenkey auth login            # prompts for the key on stdin
+
+# 4. Browser approval: prints a link and code to stderr, the user approves in the
+#    dashboard, and a new key named "CLI login: <hostname>" is saved to the config file
+krakenkey auth login --web --no-browser
 ```
 
 Precedence, highest first: flag, env var, config file, default.
+
+A key created in the dashboard can be limited to scopes (presets `read-only`, `cert-renewal`, `probe`, or custom), to specific domains or certificates, and to source IPs. `auth keys list` shows this in its **Access** column. A command outside the key's limits fails with the API's `403` message (exit 1), and a certificate or domain outside them is reported as not found (exit 3). A `cert-renewal` key limited to the certificate's domain is enough for `cert show`, `cert renew --wait` and `cert download`. Keys cannot create or delete keys (`auth keys create` and `auth keys delete` get a `403`), so those two commands are left out of the tool definitions.
 
 ### Config file
 
@@ -74,20 +88,28 @@ Global flags must come **before** the command: `krakenkey --output json cert lis
 
 ## Output Formats
 
-- **JSON** (`--output json` or `KK_OUTPUT=json`): indented JSON on stdout, nothing else. Command errors go to stderr as `{"error":"..."}`; a config load failure is printed as plain text. Commands that have no response body (`auth login`, `auth logout`, `domain delete`, `cert delete`, `endpoint delete`, `endpoint region remove`, `endpoint probe remove`) print nothing on success; check the exit code.
-- **Text** (default): status lines, aligned tables, and a spinner on stderr while `--wait` polls. Current builds also print the raw JSON response on stdout in text mode, so never parse text output.
+- **JSON** (`--output json` or `KK_OUTPUT=json`): indented JSON on stdout, nothing else. Command errors go to stderr as `{"error":"..."}` and warnings (for example a chain file that could not be fetched) as `{"warning":"..."}`; a config load failure is printed as plain text. Informational notes are not printed, so read the JSON fields instead (for example `skipped` and `reason` from `cert renew --if-due`). Commands that have no response body (`auth login --api-key`, `auth logout`, `domain delete`, `cert delete`, `endpoint delete`, `endpoint region remove`, `endpoint probe remove`) print nothing on success; check the exit code. `auth login --web` prints `{"keyId", "keyName"}`.
+- **Text** (default): status lines, aligned tables, and a spinner on stderr while `--wait` polls. It is meant for people and may change between releases.
 
 Agents should always use `--output json` (or set `KK_OUTPUT=json`) and parse stdout with `jq` or a JSON parser.
+
+The JSON is re-encoded from the CLI's own types, so it can leave out fields the API returns. A certificate record from the CLI has `id`, `rawCsr`, `parsedCsr`, `crtPem`, `chainPem`, `status`, `expiresAt`, `lastRenewedAt`, `autoRenew`, `renewalCount`, `failureReason`, `renewalFailedAt`, `createdAt` and `userId`; fields such as `renewAfter` and `renewalQueuedAt` are not included. Use the API (see [krakenkey-api](../krakenkey-api/)) when you need them.
+
+`--help` on any command or subcommand prints its usage and exits 0 (CLI v0.8.0 and later; older releases exit 1, and some of them ignored `--help` and called the API).
 
 ## Exit Codes
 
 | Code | Meaning |
 |------|---------|
-| 0 | Success |
-| 1 | General error: API errors other than 401/404/429 (validation, plan limits), network failures, bad flags, unknown command, issuance or renewal failed, `--wait` timed out |
-| 2 | API returned 401 (API key rejected) |
+| 0 | Success, including `--help` and `cert renew --if-due` skips (`not_due`, `in_progress`) |
+| 1 | General error: API errors other than 401/404/429 (validation, plan limits, `403` for a key without the scope, `409` while a renewal runs), network failures, unknown or bad flags, unknown command or subcommand, issuance or renewal failed (including a failed renewal that kept the current certificate), `--wait` timed out, a requested chain file not saved |
+| 2 | API returned 401 (API key rejected), or `auth login --web` was denied or expired |
 | 3 | API returned 404 |
 | 4 | API returned 429 (rate limited) |
-| 5 | Configuration or usage error: insecure config file permissions, missing required flag or argument, non-integer certificate ID, `auth status` with no key configured |
+| 5 | Configuration or usage error: insecure config file permissions, missing required flag or argument, `auth status` with no key configured, `auth login` with both `--api-key` and `--web` |
 
-`cert issue` and `cert submit` wrap errors from the submit request, so a 401, 404, or 429 at that step exits 1, not 2, 3, or 4.
+`cert issue` and `cert submit` wrap errors from the submit request, so a 401, 404, or 429 at that step exits 1, not 2, 3, or 4. Read the error message as well as the exit code.
+
+A certificate ID that is not an integer exits 5 for `cert renew`, `cert retry` and `cert update`. In v0.8.2, `cert show`, `cert download`, `cert revoke` and `cert delete` crash on one instead (a Go panic, exit 2), so an exit 2 from those commands is not always an auth error. Pass numeric IDs.
+
+Without an API key, only `auth status` stops with exit 5; other commands call the API without credentials and get a 401 (exit 2). `domain check` still checks the CNAMEs and reports the TXT row as `skipped`.
