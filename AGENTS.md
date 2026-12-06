@@ -138,7 +138,7 @@ Five methods, all via `Authorization: Bearer <token>`:
 2. **User API Key** -- persistent keys prefixed `kk_`, created in the dashboard or through the browser login (`/auth/device/*`, `krakenkey auth login --web`). Used by CLI and connected probes. A key can be limited to scopes (for example `certs:read`, `certs:renew`, `account:read`) and to specific domains, certificates and source IPs; keys without limits keep full access.
 3. **Service Key** -- internal keys prefixed `kk_svc_`, for hosted probe infrastructure. Seeded from `KK_PROBE_API_KEY` env var.
 4. **GitHub Actions OIDC** -- a workflow exchanges its OIDC token at `POST /auth/github-oidc` for a short-lived `kk_` key. The token must match a trust policy the user created (repository id, allowed refs, scopes, allowed certificates). cert-action does this when no `api-key` input is set.
-5. **Connector identity** -- a customer-hosted connector enrolls once with a one-time `kkce_` token from the dashboard and an Ed25519 public key (`POST /connectors/enroll`), then signs a timestamped, nonce-protected assertion at `POST /connectors/token` for a one-hour `kk_` key carrying the connector's scopes (`certs:read`, `certs:renew`) and certificate/domain restrictions. Revoking the connector, rotating its key, or editing its restrictions revokes its live keys.
+5. **Connector identity** -- a customer-hosted connector enrolls once with a one-time `kkce_` token from the dashboard and an ECDSA P-384 public key (`POST /connectors/enroll` with `keyAlgorithm: "ecdsa-p384"`; connectors from before P-384 support enroll with Ed25519, and rotate to P-384 on their own), then signs a timestamped, nonce-protected assertion at `POST /connectors/token` for a one-hour `kk_` key carrying the connector's scopes (`certs:read`, `certs:renew`) and certificate/domain restrictions. Revoking the connector, rotating its key, or editing its restrictions revokes its live keys.
 
 The probe endpoints (`/probes/*`) accept either user API keys or service keys (dual auth). All other authenticated endpoints accept JWT or user API keys, except those marked "JWT only": API keys get `403` there (`@SessionOnly()`, enforced in `JwtOrApiKeyGuard`), so a key can't create or delete keys, change or delete the user, write to organizations, or start billing changes. A request made with an API key is never treated as admin. The full list is pinned in `backend/src/auth/decorators/session-only.decorator.spec.ts`.
 
@@ -257,14 +257,14 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 | DELETE | `/connectors/:id` | JWT only | Revoke a connector and its live keys |
 | POST | `/connectors/:id/enrollment-token` | JWT only | New enrollment token for a connector that has not enrolled |
 | GET | `/connectors/deployments` | Yes | Deployments for one certificate (`?certificateId=`) |
-| POST | `/connectors/enroll` | Token | Enroll with a one-time token and an Ed25519 public key |
+| POST | `/connectors/enroll` | Token | Enroll with a one-time token and an ECDSA P-384 (or older Ed25519) public key |
 | POST | `/connectors/token` | Signed | Exchange a signed assertion for a one-hour API key |
 | POST | `/connectors/rotate` | Signed | Rotate the connector's identity key |
 | POST | `/connectors/report` | Connector key | Report per-target deployment state |
 | PUT | `/connectors/config` | Connector key | Share a read-only summary of the connector's config (allowlisted settings only) |
 | DELETE | `/connectors/config` | Connector key | Delete the shared config summary |
 
-"Dual" auth means the endpoint accepts either a user API key (`kk_`) or a service key (`kk_svc_`). "OIDC" means the bearer token is a GitHub Actions OIDC token, not a KrakenKey credential. "Token" and "Signed" routes take no bearer: they carry an enrollment token or an Ed25519 signature in the body. "Connector key" means a short-lived key issued to a connector.
+"Dual" auth means the endpoint accepts either a user API key (`kk_`) or a service key (`kk_svc_`). "OIDC" means the bearer token is a GitHub Actions OIDC token, not a KrakenKey credential. "Token" and "Signed" routes take no bearer: they carry an enrollment token or a signature in the body, verified with the algorithm stored for the connector (ECDSA P-384 with SHA-384, or Ed25519). "Connector key" means a short-lived key issued to a connector.
 
 The `/billing/marketplace/*` (Microsoft) and `/billing/aws-marketplace/*` routes serve the dashboard's `/marketplace` and `/aws-marketplace` landing pages and the marketplaces themselves, so they are left out of `/swagger-json`. Apart from the two `status` routes, `GET /billing/aws-marketplace/register` and `DELETE /billing/aws-marketplace/pending`, they return `404` unless the installation sells through that marketplace (`KK_MARKETPLACE_ENABLED`, `KK_AWS_MARKETPLACE_ENABLED`).
 
@@ -506,7 +506,7 @@ Some errors are wrapped before they reach the exit handler (e.g. the submit step
 - **ACME DNS strategy**: CloudflareDnsStrategy / Route53DnsStrategy (strategy pattern)
 - **Frontend state**: React Context (AuthContext, DomainsContext) with Axios interceptors
 - **CSR generation**: client-side only (Web Crypto API in browser, Go crypto stdlib in CLI)
-- **Endpoint monitoring**: Go probe binary scans TLS endpoints; NestJS API receives and stores results
+- **Endpoint monitoring**: Go probe binary scans TLS endpoints; NestJS API receives and stores results, including the negotiated key exchange group (`keyExchange`, `keyExchangePostQuantum`, true for hybrid ML-KEM groups such as `X25519MLKEM768`) and the certificate's ECDSA curve (`certKeyCurve`)
 - **Dual auth**: Probe endpoints accept user API keys or service keys via ServiceOrUserKeyGuard
 - **Cron jobs**: ARI renewal-info checks (hourly), expired short-lived key purge (hourly at :15), domain re-verification (2 AM), probe staleness detection (3 AM), old report and expired share link cleanup (3:30 AM), scan result retention cleanup (4 AM), revoked key purge (4:30 AM), cert expiry monitoring (6 AM), failed renewal retries (hourly), activation reminder emails (10 AM), stale connector check (hourly), queued renewal starts and stuck request recovery (every minute), AWS Marketplace license reconcile (hourly at :25)
 - **Alerts**: notification events (including `deploy.failed` and `connector.stale` from connectors) go to email (per-user preferences) and to alert channels (Slack, Teams, HMAC-signed webhooks); outbound URLs pass the shared SSRF check in `common/net/ssrf.ts`

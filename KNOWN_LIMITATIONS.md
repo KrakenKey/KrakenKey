@@ -44,14 +44,6 @@ Short-lived keys (from a GitHub Actions OIDC exchange or issued to a connector) 
 
 ---
 
-## Domain Verification
-
-### Transient DNS failures can revoke domain verification
-
-Daily re-verification marks a domain as unverified if the TXT record lookup fails, including due to transient DNS errors. There is no retry or grace period.
-
----
-
 ## Open-Source Contributor Experience
 
 ### OAuth login requires a client secret
