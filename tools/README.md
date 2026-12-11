@@ -12,7 +12,7 @@ Use this when an agent needs to make HTTP requests to the KrakenKey API.
 
 ### [krakenkey-cli](krakenkey-cli/)
 
-CLI tool definitions for the `krakenkey` command-line interface (v0.8.2). Covers every command an API key can run: auth, domain, cert, endpoint, account, and version (`auth keys create` and `auth keys delete` need a dashboard session and are left out). Includes workflow guides, exit codes, and scripting patterns, including scheduled renewals with `cert renew --if-due`.
+CLI tool definitions for the `krakenkey` command-line interface (v0.9.0). Covers every command an API key can run: auth, domain, cert, endpoint, account, and version (`auth keys create` and `auth keys delete` need a dashboard session and are left out). Includes workflow guides, exit codes, and scripting patterns, including scheduled renewals with `cert renew --if-due`.
 
 Use this when an agent needs to run `krakenkey` CLI commands in a terminal or CI job. Always pass `--output json` (before the command) and parse stdout.
 

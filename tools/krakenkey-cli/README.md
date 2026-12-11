@@ -1,6 +1,6 @@
 # KrakenKey CLI Tools for AI Agents
 
-Structured tool definitions for AI agents to use the `krakenkey` CLI (v0.8.2) for TLS certificate management and endpoint monitoring.
+Structured tool definitions for AI agents to use the `krakenkey` CLI (v0.9.0) for TLS certificate management and endpoint monitoring.
 
 ## Files
 
@@ -29,9 +29,9 @@ go build -o krakenkey ./cmd/krakenkey
 docker pull ghcr.io/krakenkey/cli:latest
 ```
 
-Pre-built archives are on [GitHub Releases](https://github.com/KrakenKey/cli/releases) for Linux and macOS (amd64, arm64) and Windows (amd64). Names include the version, so there is no `releases/latest/download/krakenkey_linux_amd64.tar.gz`: archives are `krakenkey_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), for example `krakenkey_0.8.2_linux_amd64.tar.gz`, and `checksums.txt` covers the archives and packages.
+Pre-built archives are on [GitHub Releases](https://github.com/KrakenKey/cli/releases) for Linux and macOS (amd64, arm64) and Windows (amd64). Names include the version, so there is no `releases/latest/download/krakenkey_linux_amd64.tar.gz`: archives are `krakenkey_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), for example `krakenkey_0.9.0_linux_amd64.tar.gz`, and `checksums.txt` covers the archives and packages.
 
-`krakenkey version` prints `krakenkey-cli <version>` (for example `krakenkey-cli 0.8.2`). Source builds without `-ldflags "-X main.version=..."` report `dev`. `version` only works as the first argument; with global flags in front, use `krakenkey --version`.
+`krakenkey version` prints `krakenkey-cli <version>` (for example `krakenkey-cli 0.9.0`). Source builds without `-ldflags "-X main.version=..."` report `dev`. `version` only works as the first argument; with global flags in front, use `krakenkey --version`.
 
 ## Authentication
 
@@ -110,6 +110,6 @@ The JSON is re-encoded from the CLI's own types, so it can leave out fields the 
 
 `cert issue` and `cert submit` wrap errors from the submit request, so a 401, 404, or 429 at that step exits 1, not 2, 3, or 4. Read the error message as well as the exit code.
 
-A certificate ID that is not an integer exits 5 for `cert renew`, `cert retry` and `cert update`. In v0.8.2, `cert show`, `cert download`, `cert revoke` and `cert delete` crash on one instead (a Go panic, exit 2), so an exit 2 from those commands is not always an auth error. Pass numeric IDs.
+A certificate ID that is not an integer exits 5 for `cert renew`, `cert retry` and `cert update`. In v0.8.2 and v0.9.0, `cert show`, `cert download`, `cert revoke` and `cert delete` crash on one instead (a Go panic, exit 2), so an exit 2 from those commands is not always an auth error. Pass numeric IDs.
 
 Without an API key, only `auth status` stops with exit 5; other commands call the API without credentials and get a 401 (exit 2). `domain check` still checks the CNAMEs and reports the TXT row as `skipped`.

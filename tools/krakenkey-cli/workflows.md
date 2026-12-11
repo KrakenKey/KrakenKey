@@ -1,6 +1,6 @@
 # KrakenKey CLI Workflows
 
-Common multi-step workflows using the `krakenkey` CLI (v0.8.2). See [README.md](README.md) for global flags, output formats, and exit codes.
+Common multi-step workflows using the `krakenkey` CLI (v0.9.0). See [README.md](README.md) for global flags, output formats, and exit codes.
 
 Global flags (`--output`, `--api-key`, `--api-url`, `--no-color`) go **before** the command.
 
@@ -196,7 +196,7 @@ krakenkey cert renew 42 --wait \
   --out ./example.com.crt --fullchain-out ./example.com.fullchain.crt
 ```
 
-Renewal reuses the stored CSR, so the existing private key keeps working. With `--wait`, the renewed certificate, chain and full chain are written once the renewal finishes, replacing the files already there, and `--output json` prints the renewed certificate record. Without `--wait`, nothing is written; poll `cert show` until the status is back to `issued` with no `renewalFailedAt`, then use `cert download`. CLI releases before v0.7.0 wrote nothing after `renew --wait` either.
+Renewal reuses the stored CSR, so the existing private key keeps working (to change the key, see [Renew with a new key](#renew-with-a-new-key)). With `--wait`, the renewed certificate, chain and full chain are written once the renewal finishes, replacing the files already there, and `--output json` prints the renewed certificate record. Without `--wait`, nothing is written; poll `cert show` until the status is back to `issued` with no `renewalFailedAt`, then use `cert download`. CLI releases before v0.7.0 wrote nothing after `renew --wait` either.
 
 When the account's concurrent pending slots are full (for example many certificates renewing at once), the renewal is accepted and waits its turn, starting on its own as earlier requests finish; the status is `renewing` the whole time and the JSON response has `"queued": true`. `--wait` keeps polling, so for a large batch raise `--poll-timeout` rather than running `renew` again. While a renewal is running or waiting, `cert renew` without `--if-due` fails with the API's `409` (exit 1).
 
@@ -220,6 +220,19 @@ What the JSON output looks like:
 | Renewed | With `--wait`, the renewed certificate record. Without it, the renew response with `"skipped": false` |
 
 Branch on `skipped` and `reason`, not on text output. Text mode prints a note instead, such as `Certificate 42 is not due for renewal (expires 2026-12-01, renewal window 30 days)` or `A renewal of certificate 42 is already running; not starting another`. An API without `ifDue` support renews anyway, and the CLI prints a note saying so. CLI releases before v0.8.2 report an `in_progress` skip as "not due" and do not wait for it.
+
+### Renew with a new key
+
+CLI v0.9.0 and later can renew with a newly generated private key, for example to move a P-256 certificate to P-384 without issuing a new one. Renewals don't count toward the certificate limits.
+
+```bash
+krakenkey cert renew 42 --new-key --wait \
+  --key-out /etc/ssl/krakenkey/example.key \
+  --out /etc/ssl/krakenkey/example.crt \
+  --fullchain-out /etc/ssl/krakenkey/example.fullchain.crt
+```
+
+`--key-type` picks the key (default `ecdsa-p384`; also `ecdsa-p256`, `rsa-2048`, `rsa-3072`, `rsa-4096`). `--new-key` requires `--wait`, and `--key-type`, `--key-out` and `--csr-out` are only accepted with it. The new key waits at `<key-out>.pending` until the renewal succeeded and the certificate is checked to use it; then the key, CSR, certificate, chain and full chain are put in place together. If the renewal is refused, not due (`--if-due`) or fails while the current certificate is kept, the new key is removed and no file changes. If the wait times out or the certificate ends `failed`, the pending key stays, and running the same command again finishes the rotation. Point `--key-out` at the key your server uses, so the key and certificate files always match.
 
 ### Failed renewals
 

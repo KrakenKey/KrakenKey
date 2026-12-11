@@ -21,7 +21,7 @@ This is a monorepo with git submodules:
     frontend/       # React 19 + Vite 7 + Tailwind 4 (TypeScript)
     shared/         # Shared types and API route constants (@krakenkey/shared)
   cli/              # CLI tool (Go 1.26)
-  web/              # Marketing site (Astro 5, static, Cloudflare Pages)
+  web/              # Marketing site (Astro 7, static, Cloudflare Pages)
   probe/            # TLS endpoint monitoring probe (Go 1.26)
   actions/          # Custom GitHub Actions
     cert-action/    # Certificate management GitHub Action
@@ -46,7 +46,7 @@ Production infrastructure (Terraform for AWS and Cloudflare, Docker Compose, dep
 | Cache/Queue | Redis 8.6 |
 | Auth | Authentik (OIDC, with optional Microsoft account sign-in) + API keys (`kk_` prefix) + Service keys (`kk_svc_` prefix) + GitHub Actions OIDC exchange |
 | API Docs | Swagger/OpenAPI (available at `/swagger-json`) |
-| Marketing | Astro 5, custom CSS |
+| Marketing | Astro 7 (with Starlight for docs), custom CSS |
 | CLI | Go 1.26, manual flag-based routing |
 | Probe | Go 1.26, TLS scanning, JSON state file |
 | Terraform provider | Go, terraform-plugin-framework; on the Terraform and OpenTofu registries as `krakenkey/krakenkey` |
@@ -520,6 +520,6 @@ When generating user-facing content: avoid em dashes, "delve", "leverage", "elev
 See [tools/](tools/) for structured skill definitions that AI agents can use:
 
 - **[krakenkey-api](tools/krakenkey-api/)** -- Tool definitions and workflows for the KrakenKey REST API, one tool per public route: certificate lifecycle and chain download, domain verification, endpoint monitoring, connected probes, public scan, organizations, users, and billing. OAuth redirects, the Stripe webhook, `/metrics`, and the routes only the connector calls (enroll, token, rotate, report) are intentionally left out.
-- **[krakenkey-cli](tools/krakenkey-cli/)** -- Tool definitions and workflows for the `krakenkey` CLI (v0.8.2). Covers all commands: auth, domain, cert, endpoint, account, and version.
+- **[krakenkey-cli](tools/krakenkey-cli/)** -- Tool definitions and workflows for the `krakenkey` CLI (v0.9.0). Covers all commands: auth, domain, cert, endpoint, account, and version.
 
 When the API or CLI changes, update the matching `tools/` files in the same release. The definitions are checked against `app` main and the latest `cli` release, so drift shows up as wrong paths or missing flags for agents.
