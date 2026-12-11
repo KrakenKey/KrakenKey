@@ -21,7 +21,7 @@ This is a monorepo with git submodules:
     frontend/       # React 19 + Vite 7 + Tailwind 4 (TypeScript)
     shared/         # Shared types and API route constants (@krakenkey/shared)
   cli/              # CLI tool (Go 1.26)
-  web/              # Marketing site (Astro 5, static, Cloudflare Pages)
+  web/              # Marketing site (Astro 7, static, Cloudflare Pages)
   probe/            # TLS endpoint monitoring probe (Go 1.26)
   actions/          # Custom GitHub Actions
     cert-action/    # Certificate management GitHub Action
@@ -46,7 +46,7 @@ Production infrastructure (Terraform for AWS and Cloudflare, Docker Compose, dep
 | Cache/Queue | Redis 8.6 |
 | Auth | Authentik (OIDC, with optional Microsoft account sign-in) + API keys (`kk_` prefix) + Service keys (`kk_svc_` prefix) + GitHub Actions OIDC exchange |
 | API Docs | Swagger/OpenAPI (available at `/swagger-json`) |
-| Marketing | Astro 5, custom CSS |
+| Marketing | Astro 7 (with Starlight for docs), custom CSS |
 | CLI | Go 1.26, manual flag-based routing |
 | Probe | Go 1.26, TLS scanning, JSON state file |
 | Terraform provider | Go, terraform-plugin-framework; on the Terraform and OpenTofu registries as `krakenkey/krakenkey` |
