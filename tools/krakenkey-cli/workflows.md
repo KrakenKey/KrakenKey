@@ -1,6 +1,6 @@
 # KrakenKey CLI Workflows
 
-Common multi-step workflows using the `krakenkey` CLI (v0.9.0). See [README.md](README.md) for global flags, output formats, and exit codes.
+Common multi-step workflows using the `krakenkey` CLI (v0.9.1). See [README.md](README.md) for global flags, output formats, and exit codes.
 
 Global flags (`--output`, `--api-key`, `--api-url`, `--no-color`) go **before** the command.
 

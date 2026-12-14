@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "name": "krakenkey-cli",
-  "description": "Tools for using the KrakenKey CLI (v0.9.0) for TLS certificate management and endpoint monitoring. Global flags must come before the command (krakenkey --output json cert list); flags placed after the command are not treated as global flags. --help on any command or subcommand prints its usage and exits 0. An unknown flag exits 1, including on commands that take no flags (auth status, auth logout, auth keys list, domain list, account show, account plan, endpoint list, endpoint probes). Boolean flags that take a value (--auto-renew) need the = form: --auto-renew=false",
-  "version": "0.9.0",
+  "description": "Tools for using the KrakenKey CLI (v0.9.1) for TLS certificate management and endpoint monitoring. Global flags must come before the command (krakenkey --output json cert list); flags placed after the command are not treated as global flags. --help on any command or subcommand prints its usage and exits 0. An unknown flag exits 1, including on commands that take no flags (auth status, auth logout, auth keys list, domain list, account show, account plan, endpoint list, endpoint probes). Boolean flags that take a value (--auto-renew) need the = form: --auto-renew=false",
+  "version": "0.9.1",
   "binary": "krakenkey",
   "global_flags": {
     "--api-url": { "type": "string", "env": "KK_API_URL", "default": "https://api.krakenkey.io", "description": "API base URL" },
@@ -321,7 +321,7 @@
     },
     {
       "name": "version",
-      "description": "Print the CLI version as plain text (krakenkey-cli <version>, e.g. krakenkey-cli 0.9.0; dev for source builds without version injection). Only works as the first argument: with a global flag before it (krakenkey --output json version) it is an unknown command and exits 1, so use krakenkey --version there",
+      "description": "Print the CLI version as plain text (krakenkey-cli <version>, e.g. krakenkey-cli 0.9.1; dev for source builds without version injection). Only works as the first argument: with a global flag before it (krakenkey --output json version) it is an unknown command and exits 1, so use krakenkey --version there",
       "command": "version",
       "example": "krakenkey version"
     }
