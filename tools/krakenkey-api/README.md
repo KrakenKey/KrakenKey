@@ -67,11 +67,11 @@ Limits depend on the user's plan and the route's category (`rate_limit_category`
 | Probes | `register_probe`, `submit_probe_report`, `get_probe_config` |
 | Public scan | `public_scan` |
 | Feedback | `submit_feedback` |
-| Organizations | `get_organization` |
+| Organizations | `get_organization`, `list_my_org_invitations`, `list_organization_invitations` |
 | Billing | `get_subscription`, `get_billing_plans`, `preview_upgrade` |
 | Users | `list_users`, `get_user` |
 
-48 tools in total.
+54 tools in total.
 
 ## Dashboard Only
 
@@ -82,7 +82,7 @@ These routes refuse API keys with a `403` ("API keys cannot be used for this act
 | `POST /auth/api-keys`, `DELETE /auth/api-keys/{id}` | API Keys. To give a machine its own key, run the browser login flow there instead |
 | `GET /auth/device/{userCode}`, `POST /auth/device/approve`, `POST /auth/device/deny` | The approval page linked from `start_device_login` (an agent can't approve its own login) |
 | `PATCH /users/{id}`, `DELETE /users/{id}` | Settings |
-| `POST /organizations`, `PATCH` and `DELETE /organizations/{id}`, `POST /organizations/{id}/members`, `PATCH` and `DELETE /organizations/{id}/members/{userId}`, `POST /organizations/{id}/transfer-ownership` | Organizations |
+| `POST /organizations`, `PATCH` and `DELETE /organizations/{id}`, `POST /organizations/{id}/members`, `PATCH` and `DELETE /organizations/{id}/members/{userId}`, `POST /organizations/{id}/transfer-ownership`, `POST /organizations/invitations/{invitationId}/accept` and `/decline`, `DELETE /organizations/{id}/invitations/{invitationId}` | Organizations |
 | `POST /billing/checkout`, `POST /billing/portal`, `POST /billing/upgrade` | Billing |
 
 ## Intentionally Not Covered

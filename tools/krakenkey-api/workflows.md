@@ -324,14 +324,20 @@ No auth needed. Rate limited in the `public` category (30/min per IP when unauth
 
 ## 11. Organizations
 
-Organizations are managed in the dashboard (Organizations page). With an API key an agent can only read one:
+Organizations are managed in the dashboard (Organizations page). With an API key an agent can only read:
 
 ```
 # Read, including members
 GET /organizations/{id}
+
+# Pending invitations sent to the caller
+GET /organizations/invitations
+
+# The organization's pending invitations (owner or admin)
+GET /organizations/{id}/invitations
 ```
 
-Creating, renaming, and dissolving an organization, inviting and removing members, changing roles, and transferring ownership return `403` to API keys. Creating one needs the Pro plan or higher (`402` on the free plan). Pro allows 3 members, owner included; Business and Enterprise have no member limit. Members share domains, certificates, and endpoints, and plan limits are counted across all members.
+Inviting a user creates a pending invitation that lasts 7 days and emails them; they join only when they accept it in the dashboard. If the user is already a member, the invite changes their role. Creating, renaming, and dissolving an organization, inviting, accepting, declining and withdrawing invitations, removing members, changing roles, and transferring ownership return `403` to API keys. When a task needs one of them, tell the user to do it on the Organizations page. When an organization is dissolved, members' domains and certificates move to the owner; their API keys stay with them. Creating one needs the Pro plan or higher (`402` on the free plan). Pro allows 3 members, owner included; Business and Enterprise have no member limit. Members share domains, certificates, and endpoints, and plan limits are counted across all members.
 
 ## 12. Subscription and Upgrades
 

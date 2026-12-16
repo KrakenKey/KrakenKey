@@ -137,7 +137,7 @@ Five methods, all via `Authorization: Bearer <token>`:
 1. **JWT** -- obtained through Authentik OAuth flow (`/auth/login` -> callback -> JWT). `GET /auth/login?source=microsoft` goes straight to Microsoft sign-in (work, school or personal account) and creates the KrakenKey account on first sign-in; `GET /auth/connect?source=microsoft` has the user sign in to an existing account first, then links the Microsoft account to it. The dashboard shows the Microsoft buttons only when `KK_MICROSOFT_LOGIN_ENABLED` is `true`.
 2. **User API Key** -- persistent keys prefixed `kk_`, created in the dashboard or through the browser login (`/auth/device/*`, `krakenkey auth login --web`). Used by CLI and connected probes. A key can be limited to scopes (for example `certs:read`, `certs:renew`, `account:read`) and to specific domains, certificates and source IPs; keys without limits keep full access.
 3. **Service Key** -- internal keys prefixed `kk_svc_`, for hosted probe infrastructure. Seeded from `KK_PROBE_API_KEY` env var.
-4. **GitHub Actions OIDC** -- a workflow exchanges its OIDC token at `POST /auth/github-oidc` for a short-lived `kk_` key. The token must match a trust policy the user created (repository id, allowed refs, scopes, allowed certificates). cert-action does this when no `api-key` input is set.
+4. **GitHub Actions OIDC** -- a workflow exchanges its OIDC token at `POST /auth/github-oidc` for a short-lived `kk_` key. The token must match a trust policy the user created (repository id, allowed refs, environment, events, workflow file, scopes, allowed certificates). Runs started by `pull_request_target`, `workflow_run`, `issue_comment`, `issues`, `discussion` or `discussion_comment` are refused unless the policy lists that event in `allowedEvents`, because people outside the repository can trigger them while the token still carries the branch's ref. cert-action does this when no `api-key` input is set.
 5. **Connector identity** -- a customer-hosted connector enrolls once with a one-time `kkce_` token from the dashboard and an ECDSA P-384 public key (`POST /connectors/enroll` with `keyAlgorithm: "ecdsa-p384"`; connectors from before P-384 support enroll with Ed25519, and rotate to P-384 on their own), then signs a timestamped, nonce-protected assertion at `POST /connectors/token` for a one-hour `kk_` key carrying the connector's scopes (`certs:read`, `certs:renew`) and certificate/domain restrictions. Revoking the connector, rotating its key, or editing its restrictions revokes its live keys.
 
 The probe endpoints (`/probes/*`) accept either user API keys or service keys (dual auth). All other authenticated endpoints accept JWT or user API keys, except those marked "JWT only": API keys get `403` there (`@SessionOnly()`, enforced in `JwtOrApiKeyGuard`), so a key can't create or delete keys, change or delete the user, write to organizations, or start billing changes. A request made with an API key is never treated as admin. The full list is pinned in `backend/src/auth/decorators/session-only.decorator.spec.ts`.
@@ -222,13 +222,18 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 | POST | `/public-scan` | No | On-demand TLS scan; SSRF-protected, per-IP rate-limited |
 | GET | `/users` | Yes | List users (admin only) |
 | GET | `/users/:id` | Yes | Get user (own record or admin) |
-| PATCH | `/users/:id` | JWT only | Update user (own record or admin) |
+| PATCH | `/users/:id` | JWT only | Update user (own record or admin; only an admin can change `email`) |
 | DELETE | `/users/:id` | JWT only | Delete user, cascades (own record or admin) |
 | POST | `/organizations` | JWT only | Create organization |
+| GET | `/organizations/invitations` | Yes | Your pending organization invitations |
+| POST | `/organizations/invitations/:invitationId/accept` | JWT only | Accept an invitation and join the organization |
+| POST | `/organizations/invitations/:invitationId/decline` | JWT only | Decline an invitation |
 | GET | `/organizations/:id` | Yes | Get org with members |
 | PATCH | `/organizations/:id` | JWT only | Update org |
 | DELETE | `/organizations/:id` | JWT only | Delete org (owner only) |
-| POST | `/organizations/:id/members` | JWT only | Invite member |
+| POST | `/organizations/:id/members` | JWT only | Invite member: creates a pending invitation (7 days) the user must accept; for a current member, changes the role |
+| GET | `/organizations/:id/invitations` | Yes | List the org's pending invitations (owner or admin) |
+| DELETE | `/organizations/:id/invitations/:invitationId` | JWT only | Withdraw an invitation (owner or admin) |
 | PATCH | `/organizations/:id/members/:userId` | JWT only | Update member role |
 | DELETE | `/organizations/:id/members/:userId` | JWT only | Remove member |
 | POST | `/organizations/:id/transfer-ownership` | JWT only | Transfer org ownership |
