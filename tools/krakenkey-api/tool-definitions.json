@@ -992,6 +992,40 @@
       }
     },
     {
+      "name": "list_my_org_invitations",
+      "description": "List the caller's pending invitations to join an organization. Accepting or declining one needs the dashboard (Organizations page); API keys get 403 there. Needs account:read on a scoped key",
+      "method": "GET",
+      "path": "/organizations/invitations",
+      "auth_required": true,
+      "rate_limit_category": "read",
+      "parameters": {},
+      "response": [{
+        "id": "string (UUID)",
+        "organizationId": "string (UUID)",
+        "organizationName": "string",
+        "role": "string (admin | member | viewer)",
+        "email": "string (the invited user)",
+        "username": "string",
+        "invitedBy": "{ username: string, email: string } | null",
+        "createdAt": "ISO8601",
+        "expiresAt": "ISO8601"
+      }]
+    },
+    {
+      "name": "list_organization_invitations",
+      "description": "List an organization's pending invitations. Owner or admin only (403 otherwise; 409 while the organization is being dissolved). Inviting and withdrawing need the dashboard. Needs account:read on a scoped key",
+      "method": "GET",
+      "path": "/organizations/{id}/invitations",
+      "auth_required": true,
+      "rate_limit_category": "read",
+      "parameters": {
+        "path": {
+          "id": { "type": "string", "format": "uuid", "required": true }
+        }
+      },
+      "response": ["object (same shape as list_my_org_invitations)"]
+    },
+    {
       "name": "get_subscription",
       "description": "Get the current subscription (the org subscription for organization members). Users without a subscription record get a default free/active response",
       "method": "GET",
