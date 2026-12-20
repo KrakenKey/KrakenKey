@@ -1013,7 +1013,7 @@
     },
     {
       "name": "list_organization_invitations",
-      "description": "List an organization's pending invitations. Owner or admin only (403 otherwise). Inviting and withdrawing need the dashboard. Needs account:read on a scoped key",
+      "description": "List an organization's pending invitations. Owner or admin only (403 otherwise; 409 while the organization is being dissolved). Inviting and withdrawing need the dashboard. Needs account:read on a scoped key",
       "method": "GET",
       "path": "/organizations/{id}/invitations",
       "auth_required": true,
