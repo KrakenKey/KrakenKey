@@ -1,0 +1,78 @@
+# Dependabot version updates. Options:
+# https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
+#
+# Each component has its own dependabot.yml in its repository.
+#
+# .devcontainer/Dockerfile has no docker entry: its base image is tagged with
+# the Node.js major only, which follows the app, and the tool versions are
+# build arguments that Dependabot does not read.
+version: 2
+updates:
+  # Later in the week than the component repositories, to pick up their merges.
+  # When the API or CLI changed, update tools/ and AGENTS.md on the same branch.
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: weekly
+      day: friday
+      time: "06:00"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: chore
+    groups:
+      submodules:
+        patterns: ["*"]
+
+  # The local dev environment only; nothing here is deployed.
+  - package-ecosystem: docker-compose
+    directory: /.devcontainer
+    schedule:
+      interval: weekly
+      day: friday
+      time: "06:00"
+    # Compose, Actions and pre-commit have no per-semver cooldown.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      devcontainer-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # Same major as production; the data volume doesn't survive a new one.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: friday
+      time: "06:00"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+      day: friday
+      time: "06:00"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      pre-commit:
+        patterns: ["*"]

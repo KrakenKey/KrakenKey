@@ -9,7 +9,7 @@ jobs:
   pre-commit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       # gitleaks is skipped here because the hook expects the binary from the
       # devcontainer image. Proper secret scanning in CI is a tracked follow-up.
       - name: Run pre-commit hooks
@@ -20,7 +20,7 @@ jobs:
   submodule-integrity:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Verify gitlinks exist for every .gitmodules entry
         run: |
           status=0
