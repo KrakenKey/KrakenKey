@@ -63,7 +63,7 @@ Limits depend on the user's plan and the route's category (`rate_limit_category`
 | Domains | `list_domains`, `register_domain`, `get_domain`, `verify_domain`, `delete_domain` |
 | Certificates | `list_certificates`, `submit_csr`, `get_certificate`, `get_certificate_details`, `get_certificate_chain`, `update_certificate`, `renew_certificate`, `retry_certificate`, `revoke_certificate`, `delete_certificate` |
 | Connectors | `list_connectors`, `get_connector`, `list_certificate_deployments` |
-| Endpoints | `list_endpoints`, `create_endpoint`, `get_endpoint`, `update_endpoint`, `delete_endpoint`, `request_endpoint_scan`, `list_my_probes`, `assign_probes`, `unassign_probe`, `add_hosted_region`, `remove_hosted_region`, `get_endpoint_results`, `get_endpoint_latest_results`, `export_endpoint_results` |
+| Endpoints | `list_endpoints`, `create_endpoint`, `get_endpoint`, `update_endpoint`, `delete_endpoint`, `request_endpoint_scan`, `list_my_probes`, `assign_probes`, `unassign_probe`, `add_hosted_region`, `remove_hosted_region`, `get_endpoint_results`, `get_endpoint_latest_results`, `get_all_latest_results`, `export_endpoint_results` |
 | Probes | `register_probe`, `submit_probe_report`, `get_probe_config` |
 | Public scan | `public_scan` |
 | Feedback | `submit_feedback` |
@@ -71,7 +71,7 @@ Limits depend on the user's plan and the route's category (`rate_limit_category`
 | Billing | `get_subscription`, `get_billing_plans`, `preview_upgrade` |
 | Users | `list_users`, `get_user` |
 
-54 tools in total.
+55 tools in total.
 
 ## Dashboard Only
 
@@ -82,7 +82,7 @@ These routes refuse API keys with a `403` ("API keys cannot be used for this act
 | `POST /auth/api-keys`, `DELETE /auth/api-keys/{id}` | API Keys. To give a machine its own key, run the browser login flow there instead |
 | `GET /auth/device/{userCode}`, `POST /auth/device/approve`, `POST /auth/device/deny` | The approval page linked from `start_device_login` (an agent can't approve its own login) |
 | `PATCH /users/{id}`, `DELETE /users/{id}` | Settings |
-| `POST /organizations`, `PATCH` and `DELETE /organizations/{id}`, `POST /organizations/{id}/members`, `PATCH` and `DELETE /organizations/{id}/members/{userId}`, `POST /organizations/{id}/transfer-ownership`, `POST /organizations/invitations/{invitationId}/accept` and `/decline`, `DELETE /organizations/{id}/invitations/{invitationId}` | Organizations |
+| `POST /organizations`, `PATCH` and `DELETE /organizations/{id}`, `POST /organizations/{id}/members`, `PATCH` and `DELETE /organizations/{id}/members/{userId}`, `POST /organizations/{id}/transfer-ownership`, `POST /organizations/invitations/view` and `/accept`, `POST /organizations/invitations/{invitationId}/decline`, `DELETE /organizations/{id}/invitations/{invitationId}` | Organizations |
 | `POST /billing/checkout`, `POST /billing/portal`, `POST /billing/upgrade` | Billing |
 
 ## Intentionally Not Covered

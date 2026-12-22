@@ -21,7 +21,7 @@ sudo dnf install ./krakenkey_<version>_linux_amd64.rpm
 # go install
 go install github.com/krakenkey/cli/cmd/krakenkey@latest
 
-# From source (Go 1.26)
+# From source (Go 1.27)
 git clone https://github.com/KrakenKey/cli.git && cd cli
 go build -o krakenkey ./cmd/krakenkey
 

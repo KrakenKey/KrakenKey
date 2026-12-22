@@ -233,6 +233,9 @@ Step 3: Check results
   Latest result from each probe: connectionSuccess, latencyMs, tlsVersion,
   certDaysUntilExpiry, certTrusted, probeMode, probeRegion, scannedAt
 
+  GET /endpoints/results/latest
+  The same for all endpoints in one list; group by endpointId. Use it to check many endpoints
+
   GET /endpoints/{id}/results?page=1&limit=20     (limit max 100)
   Paginated history, newest first: { "data": [...], "total": 123 }
 
@@ -337,7 +340,7 @@ GET /organizations/invitations
 GET /organizations/{id}/invitations
 ```
 
-Inviting a user creates a pending invitation that lasts 7 days and emails them; they join only when they accept it in the dashboard. If the user is already a member, the invite changes their role. Creating, renaming, and dissolving an organization, inviting, accepting, declining and withdrawing invitations, removing members, changing roles, and transferring ownership return `403` to API keys. When a task needs one of them, tell the user to do it on the Organizations page. When an organization is dissolved, members' domains and certificates move to the owner; their API keys stay with them. Creating one needs the Pro plan or higher (`402` on the free plan). Pro allows 3 members, owner included; Business and Enterprise have no member limit. Members share domains, certificates, and endpoints, and plan limits are counted across all members.
+Inviting a user creates a pending invitation that lasts 7 days and emails them; they join only when they accept it in the dashboard from the link in that email. If the user is already a member, the invite changes their role. Creating, renaming, and dissolving an organization, inviting, accepting, declining and withdrawing invitations, removing members, changing roles, and transferring ownership return `403` to API keys. When a task needs one of them, tell the user to do it on the Organizations page. When an organization is dissolved, members' domains and certificates move to the owner; their API keys stay with them. Creating one needs the Pro plan or higher (`402` on the free plan). Pro allows 3 members, owner included; Business and Enterprise have no member limit. Members share domains, certificates, and endpoints, and plan limits are counted across all members.
 
 ## 12. Subscription and Upgrades
 
