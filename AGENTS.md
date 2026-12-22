@@ -20,9 +20,9 @@ This is a monorepo with git submodules:
     backend/        # NestJS 11 REST API (TypeScript)
     frontend/       # React 19 + Vite 7 + Tailwind 4 (TypeScript)
     shared/         # Shared types and API route constants (@krakenkey/shared)
-  cli/              # CLI tool (Go 1.26)
+  cli/              # CLI tool (Go 1.27)
   web/              # Marketing site (Astro 7, static, Cloudflare Pages)
-  probe/            # TLS endpoint monitoring probe (Go 1.26)
+  probe/            # TLS endpoint monitoring probe (Go 1.27)
   actions/          # Custom GitHub Actions
     cert-action/    # Certificate management GitHub Action
   terraform-provider/ # Terraform/OpenTofu provider (Go, terraform-plugin-framework)
@@ -43,12 +43,12 @@ Production infrastructure (Terraform for AWS and Cloudflare, Docker Compose, dep
 | Backend | NestJS 11, TypeORM, BullMQ (Redis), acme-client |
 | Frontend | React 19, Vite 7, Tailwind 4, Axios |
 | Database | PostgreSQL 18 |
-| Cache/Queue | Redis 8.6 |
+| Cache/Queue | Redis 8 |
 | Auth | Authentik (OIDC, with optional Microsoft account sign-in) + API keys (`kk_` prefix) + Service keys (`kk_svc_` prefix) + GitHub Actions OIDC exchange |
 | API Docs | Swagger/OpenAPI (available at `/swagger-json`) |
 | Marketing | Astro 7 (with Starlight for docs), custom CSS |
-| CLI | Go 1.26, manual flag-based routing |
-| Probe | Go 1.26, TLS scanning, JSON state file |
+| CLI | Go 1.27, manual flag-based routing |
+| Probe | Go 1.27, TLS scanning, JSON state file |
 | Terraform provider | Go, terraform-plugin-framework; on the Terraform and OpenTofu registries as `krakenkey/krakenkey` |
 | Connector | Go, hashicorp/go-plugin (out-of-process plugins over gRPC), Apache-2.0; released as signed archives and `ghcr.io/krakenkey/connector` with the aws-acm, azure-keyvault and azure-appgateway plugins built in |
 | Infra | Terraform (AWS + Cloudflare), Docker Compose |
@@ -142,7 +142,7 @@ Five methods, all via `Authorization: Bearer <token>`:
 
 The probe endpoints (`/probes/*`) accept either user API keys or service keys (dual auth). All other authenticated endpoints accept JWT or user API keys, except those marked "JWT only": API keys get `403` there (`@SessionOnly()`, enforced in `JwtOrApiKeyGuard`), so a key can't create or delete keys, change or delete the user, write to organizations, or start billing changes. A request made with an API key is never treated as admin. The full list is pinned in `backend/src/auth/decorators/session-only.decorator.spec.ts`.
 
-In an organization each member has a role: `owner`, `admin`, `member` or `viewer`. Viewers are read-only: authenticated write routes return `403` for them, except those that only touch the caller's own credentials or account (API keys, trust policies, device login approval, revoking a connector, profile and user record), creating an organization, accepting or declining an invitation, feedback, probe reports and connector reports. Billing actions (checkout, portal, upgrade and its preview, and linking or activating a marketplace purchase) are for the organization owner only (`403` for other members). The viewer exceptions are pinned in `backend/src/auth/decorators/roles.coverage.spec.ts`.
+In an organization each member has a role: `owner`, `admin`, `member` or `viewer`. Viewers are read-only: authenticated write routes return `403` for them, except those that only touch the caller's own credentials or account (API keys, trust policies, device login approval, revoking a connector, profile and user record, leaving an organization), creating an organization, accepting or declining an invitation, feedback, probe reports and connector reports. Billing actions (checkout, portal, upgrade and its preview, and linking or activating a marketplace purchase) are for the organization owner only (`403` for other members). The viewer exceptions are pinned in `backend/src/auth/decorators/roles.coverage.spec.ts`.
 
 ### Endpoints
 
@@ -156,7 +156,7 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 | GET | `/auth/register` | No | Redirect to Authentik registration |
 | GET | `/auth/connect` | No | Redirect that links an external account (`?source=microsoft`) to the account the user signs in to |
 | GET | `/auth/logout-url` | No | Authentik end-session URL |
-| GET | `/auth/callback` | No | OAuth callback (returns tokens) |
+| GET | `/auth/callback` | No | OAuth callback (returns tokens); `401` for an expired or used code, `502` when Authentik fails |
 | GET | `/auth/profile` | Yes | Current user profile with resource counts |
 | PATCH | `/auth/profile` | Yes | Update profile / notification prefs |
 | GET | `/auth/api-keys` | Yes | List API keys |
@@ -186,6 +186,7 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 | DELETE | `/endpoints/:id/regions/:region` | Yes | Remove hosted probe region |
 | GET | `/endpoints/:id/results` | Yes | Paginated scan results |
 | GET | `/endpoints/:id/results/latest` | Yes | Latest scan result per probe |
+| GET | `/endpoints/results/latest` | Yes | Latest scan result per probe for all endpoints, in one flat list (group by `endpointId`) |
 | GET | `/endpoints/:id/results/export` | Yes | Export raw scan results (`?format=json` or `csv`) |
 | POST | `/endpoints/:id/scan` | Yes | Request an on-demand scan (once per plan scan interval; `429` sooner) |
 | GET | `/endpoints/probes/mine` | Yes | List your connected probes available for assignment |
@@ -223,15 +224,16 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 | GET | `/users` | Yes | List users (admin only) |
 | GET | `/users/:id` | Yes | Get user (own record or admin) |
 | PATCH | `/users/:id` | JWT only | Update user (own record or admin; only an admin can change `email`) |
-| DELETE | `/users/:id` | JWT only | Delete user, cascades (own record or admin) |
+| DELETE | `/users/:id` | JWT only | Delete user, cascades and cancels their Stripe subscription (own record or admin); `409` while they own an organization or a marketplace bills them, `503` when Stripe can't be reached (nothing is deleted) |
 | POST | `/organizations` | JWT only | Create organization |
-| GET | `/organizations/invitations` | Yes | Your pending organization invitations |
-| POST | `/organizations/invitations/:invitationId/accept` | JWT only | Accept an invitation and join the organization |
+| GET | `/organizations/invitations` | Yes | Your pending organization invitations (only `id` and `expiresAt`; the details are in the invitation email) |
+| POST | `/organizations/invitations/view` | JWT only | Show the invitation for an emailed link (`{ "token" }`) |
+| POST | `/organizations/invitations/accept` | JWT only | Accept an invitation with the token from its emailed link and join the organization |
 | POST | `/organizations/invitations/:invitationId/decline` | JWT only | Decline an invitation |
 | GET | `/organizations/:id` | Yes | Get org with members |
 | PATCH | `/organizations/:id` | JWT only | Update org |
 | DELETE | `/organizations/:id` | JWT only | Delete org (owner only) |
-| POST | `/organizations/:id/members` | JWT only | Invite member: creates a pending invitation (7 days) the user must accept; for a current member, changes the role |
+| POST | `/organizations/:id/members` | JWT only | Invite member: emails a one-time link (7 days) the user must accept; `503` when the email can't be sent, and nobody is invited; for a current member, changes the role |
 | GET | `/organizations/:id/invitations` | Yes | List the org's pending invitations (owner or admin) |
 | DELETE | `/organizations/:id/invitations/:invitationId` | JWT only | Withdraw an invitation (owner or admin) |
 | PATCH | `/organizations/:id/members/:userId` | JWT only | Update member role |
@@ -287,7 +289,9 @@ All errors follow this structure:
 }
 ```
 
-Validation errors return `message` as an array of strings. Branch on `statusCode`, not on `error`.
+Validation errors return `message` as an array of strings. Branch on `statusCode`, not on `error`. An unexpected `500` always says `Internal server error`; the details are only in the API log.
+
+A malformed id in the URL gets `400` with `The id in the URL is not valid`; an id that doesn't exist, or isn't yours, gets `404`. A request body the API can't read gets `400` (malformed JSON, or a compressed body that doesn't decompress), `413` (too large: 100 kB, or 2 MB for connector reports and config summaries, before and after decompression) or `415` (unknown `Content-Encoding` or charset).
 
 Plan limit errors return `402` (domains, API keys, certificates, connectors, alert channels, GitHub OIDC trust policies, organization members, and creating an organization on Starter) or `403` (monitored endpoints, hosted regions and hosted endpoints, hosts per report), with a readable `message` such as `Monthly certificate limit reached`. On top of the standard fields, they carry `code: "plan_limit_exceeded"` and, where they apply, `limit`, `current`, `plan` and `upgradeTo` (the next plan up; `enterprise` from Business). The connector, alert channel, trust policy and member limits always include `upgradeTo` and a message that names it:
 
@@ -308,7 +312,7 @@ Existing resources over a limit keep working (for example after a downgrade); on
 
 ### Rate Limiting
 
-Tier-aware and counted per route. JWT and user API key callers are tracked by user ID, with an API key counted against its owner at the owner's plan tier, so all of a user's keys share one bucket. Service keys, unknown keys, unauthenticated callers and every request to a public route are tracked by client IP. Details: [app/docs/RATE_LIMITING.md](https://github.com/KrakenKey/app/blob/main/docs/RATE_LIMITING.md).
+Tier-aware and counted per route. JWT and user API key callers are tracked by user ID, with an API key counted against its owner at the owner's plan tier, so all of a user's keys share one bucket. Service keys, unknown keys, unauthenticated callers and every request to a public route are tracked by client IP (IPv6 by /64 network). Details: [app/docs/RATE_LIMITING.md](https://github.com/KrakenKey/app/blob/main/docs/RATE_LIMITING.md).
 
 | Tier | Public | Reads | Writes | Expensive | Renewals |
 |------|--------|-------|--------|-----------|----------|
@@ -513,7 +517,8 @@ Some errors are wrapped before they reach the exit handler (e.g. the submit step
 - **CSR generation**: client-side only (Web Crypto API in browser, Go crypto stdlib in CLI)
 - **Endpoint monitoring**: Go probe binary scans TLS endpoints; NestJS API receives and stores results, including the negotiated key exchange group (`keyExchange`, `keyExchangePostQuantum`, true for hybrid ML-KEM groups such as `X25519MLKEM768`) and the certificate's ECDSA curve (`certKeyCurve`)
 - **Dual auth**: Probe endpoints accept user API keys or service keys via ServiceOrUserKeyGuard
-- **Cron jobs**: ARI renewal-info checks (hourly), expired short-lived key purge (hourly at :15), domain re-verification (2 AM), probe staleness detection (3 AM), old report and expired share link cleanup (3:30 AM), scan result retention cleanup (4 AM), revoked key purge (4:30 AM), cert expiry monitoring (6 AM), failed renewal retries (hourly), activation reminder emails (10 AM), stale connector check (hourly), queued renewal starts and stuck request recovery (every minute), AWS Marketplace license reconcile (hourly at :25)
+- **Cron jobs**: ARI renewal-info checks (hourly), expired short-lived key purge (hourly at :15), leftover ACME challenge record cleanup (hourly at :50), domain re-verification (2 AM), probe staleness detection (3 AM), old report and expired share link cleanup (3:30 AM), scan result retention cleanup (4 AM), revoked key purge (4:30 AM), cert expiry monitoring (6 AM), failed renewal retries (hourly), activation reminder emails (10 AM), stale connector check (hourly), queued renewal starts and stuck request recovery (every minute), AWS Marketplace license reconcile (hourly at :25), funnel gauges and first payments (every 5 minutes), old funnel event cleanup (4:45 AM), funnel digest (Mondays 7:30 AM)
+- **Funnel tracking**: `src/funnel/` stamps first milestones on `user` and logs events in `funnel_events` (kept 400 days, never blocks the action it records). Accounts matching `KK_INTERNAL_USER_EMAILS` are left out; `KK_OPS_NOTIFY_EMAIL` gets notices for the events in `KK_OPS_NOTIFY_EVENTS`, a Monday digest and refund notices for duplicate subscriptions
 - **Alerts**: notification events (including `deploy.failed` and `connector.stale` from connectors) go to email (per-user preferences) and to alert channels (Slack, Teams, HMAC-signed webhooks); outbound URLs pass the shared SSRF check in `common/net/ssrf.ts`
 
 ## Writing Style

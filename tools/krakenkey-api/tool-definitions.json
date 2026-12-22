@@ -200,6 +200,7 @@
           "hostname": "string",
           "verificationCode": "string (krakenkey-site-verification=...)",
           "isVerified": "boolean",
+          "verifiedAt": "ISO8601 | null (when it was last verified)",
           "userId": "string",
           "createdAt": "ISO8601",
           "updatedAt": "ISO8601"
@@ -223,6 +224,7 @@
         "hostname": "string",
         "verificationCode": "string (publish as a TXT record at the hostname)",
         "isVerified": "boolean (false until verified)",
+        "verifiedAt": "null",
         "userId": "string",
         "createdAt": "ISO8601",
         "updatedAt": "ISO8601"
@@ -831,6 +833,16 @@
       "response": ["object (same shape as a get_endpoint_results data item)"]
     },
     {
+      "name": "get_all_latest_results",
+      "description": "Get the most recent scan result from each probe for every monitored endpoint of the user, or of the user's organization, in one request. Use this instead of calling get_endpoint_latest_results in a loop. Group by endpointId; endpoints that have no results yet are not in the list",
+      "method": "GET",
+      "path": "/endpoints/results/latest",
+      "auth_required": true,
+      "rate_limit_category": "read",
+      "parameters": {},
+      "response": ["object (same shape as a get_endpoint_results data item)"]
+    },
+    {
       "name": "export_endpoint_results",
       "description": "Download all stored scan results for an endpoint as a file attachment (not paginated), newest first. JSON is an array of scan result objects; CSV has one row per result",
       "method": "GET",
@@ -993,7 +1005,7 @@
     },
     {
       "name": "list_my_org_invitations",
-      "description": "List the caller's pending invitations to join an organization. Accepting or declining one needs the dashboard (Organizations page); API keys get 403 there. Needs account:read on a scoped key",
+      "description": "List the caller's pending invitations to join an organization: only that they exist and when they expire. The organization, role and inviter are in the invitation email, and accepting needs the link in it; API keys get 403 for accepting and declining. Needs account:read on a scoped key",
       "method": "GET",
       "path": "/organizations/invitations",
       "auth_required": true,
@@ -1001,13 +1013,6 @@
       "parameters": {},
       "response": [{
         "id": "string (UUID)",
-        "organizationId": "string (UUID)",
-        "organizationName": "string",
-        "role": "string (admin | member | viewer)",
-        "email": "string (the invited user)",
-        "username": "string",
-        "invitedBy": "{ username: string, email: string } | null",
-        "createdAt": "ISO8601",
         "expiresAt": "ISO8601"
       }]
     },
@@ -1023,7 +1028,17 @@
           "id": { "type": "string", "format": "uuid", "required": true }
         }
       },
-      "response": ["object (same shape as list_my_org_invitations)"]
+      "response": [{
+        "id": "string (UUID)",
+        "organizationId": "string (UUID)",
+        "organizationName": "string",
+        "role": "string (admin | member | viewer)",
+        "email": "string (the invited user)",
+        "username": "string",
+        "invitedBy": "{ username: string, email: string } | null",
+        "createdAt": "ISO8601",
+        "expiresAt": "ISO8601"
+      }]
     },
     {
       "name": "get_subscription",
