@@ -1,6 +1,6 @@
 # KrakenKey CLI Tools for AI Agents
 
-Structured tool definitions for AI agents to use the `krakenkey` CLI (v0.9.1) for TLS certificate management and endpoint monitoring.
+Structured tool definitions for AI agents to use the `krakenkey` CLI (v0.9.2) for TLS certificate management and endpoint monitoring.
 
 ## Files
 
@@ -29,9 +29,9 @@ go build -o krakenkey ./cmd/krakenkey
 docker pull ghcr.io/krakenkey/cli:latest
 ```
 
-Pre-built archives are on [GitHub Releases](https://github.com/KrakenKey/cli/releases) for Linux and macOS (amd64, arm64) and Windows (amd64). Names include the version, so there is no `releases/latest/download/krakenkey_linux_amd64.tar.gz`: archives are `krakenkey_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), for example `krakenkey_0.9.1_linux_amd64.tar.gz`, and `checksums.txt` covers the archives and packages.
+Pre-built archives are on [GitHub Releases](https://github.com/KrakenKey/cli/releases) for Linux and macOS (amd64, arm64) and Windows (amd64). Names include the version, so there is no `releases/latest/download/krakenkey_linux_amd64.tar.gz`: archives are `krakenkey_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), for example `krakenkey_0.9.2_linux_amd64.tar.gz`, and `checksums.txt` covers the archives and packages.
 
-`krakenkey version` prints `krakenkey-cli <version>` (for example `krakenkey-cli 0.9.1`). Source builds without `-ldflags "-X main.version=..."` report `dev`. `version` only works as the first argument; with global flags in front, use `krakenkey --version`.
+`krakenkey version` prints `krakenkey-cli <version>` (for example `krakenkey-cli 0.9.2`). Source builds without `-ldflags "-X main.version=..."` report `dev`. `version` only works as the first argument; with global flags in front, use `krakenkey --version`.
 
 ## Authentication
 
@@ -88,7 +88,7 @@ Global flags must come **before** the command: `krakenkey --output json cert lis
 
 ## Output Formats
 
-- **JSON** (`--output json` or `KK_OUTPUT=json`): indented JSON on stdout, nothing else. Command errors go to stderr as `{"error":"..."}` and warnings (for example a chain file that could not be fetched) as `{"warning":"..."}`; a config load failure is printed as plain text. Informational notes are not printed, so read the JSON fields instead (for example `skipped` and `reason` from `cert renew --if-due`). Commands that have no response body (`auth login --api-key`, `auth logout`, `domain delete`, `cert delete`, `endpoint delete`, `endpoint region remove`, `endpoint probe remove`) print nothing on success; check the exit code. `auth login --web` prints `{"keyId", "keyName"}`.
+- **JSON** (`--output json` or `KK_OUTPUT=json`): indented JSON on stdout, nothing else. Command errors go to stderr as `{"error":"..."}` and warnings (for example a chain file that could not be fetched) as `{"warning":"..."}`; a config load failure is printed as plain text. Informational notes are not printed, so read the JSON fields instead (for example `skipped`, `reason` and `savedFiles` from `cert renew --if-due --wait`). Commands that have no response body (`auth login --api-key`, `auth logout`, `domain delete`, `cert delete`, `endpoint delete`, `endpoint region remove`, `endpoint probe remove`) print nothing on success; check the exit code. `auth login --web` prints `{"keyId", "keyName"}`.
 - **Text** (default): status lines, aligned tables, and a spinner on stderr while `--wait` polls. It is meant for people and may change between releases.
 
 Agents should always use `--output json` (or set `KK_OUTPUT=json`) and parse stdout with `jq` or a JSON parser.
@@ -102,11 +102,13 @@ The JSON is re-encoded from the CLI's own types, so it can leave out fields the 
 | Code | Meaning |
 |------|---------|
 | 0 | Success, including `--help` and `cert renew --if-due` skips (`not_due`, `in_progress`) |
-| 1 | General error: API errors other than 401/404/429 (validation, plan limits, `403` for a key without the scope, `409` while a renewal runs), network failures, unknown or bad flags, unknown command or subcommand, issuance or renewal failed (including a failed renewal that kept the current certificate), `--wait` timed out, a requested chain file not saved |
+| 1 | General error: API errors other than 401/404/429 (validation, plan limits, `403` for a key without the scope, `409` while a renewal runs), network failures, unknown or bad flags, unknown command or subcommand, issuance or renewal failed (including a failed renewal that kept the current certificate), `--wait` timed out, a requested file not saved, or a certificate not saved because it is for another private key than the one in place |
 | 2 | API returned 401 (API key rejected), or `auth login --web` was denied or expired |
 | 3 | API returned 404 |
 | 4 | API returned 429 (rate limited) |
 | 5 | Configuration or usage error: insecure config file permissions, missing required flag or argument, `auth status` with no key configured, `auth login` with both `--api-key` and `--web` |
+
+`--wait` keeps polling through network errors, `429` and `5xx` answers until `--poll-timeout` (v0.9.2 and later).
 
 `cert issue` and `cert submit` wrap errors from the submit request, so a 401, 404, or 429 at that step exits 1, not 2, 3, or 4. Read the error message as well as the exit code.
 

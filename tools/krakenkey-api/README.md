@@ -34,7 +34,7 @@ The probe routes accept any of the three ("dual" auth in the tool definitions). 
 
 `GET /users` is admin only: the caller must be in the `authentik Admins` group. `GET /users/{id}` works on the caller's own record, or any record for admins. A request made with an API key is never treated as admin.
 
-Agents should use a user API key. Expired keys return `401`. Repeated invalid keys from one IP lock that IP out of API key auth for a period (`429`).
+Agents should use a user API key. Expired keys return `401`. Ten requests with a failed key from one IPv4 address or IPv6 /64 network within 15 minutes lock it out of API key auth for 15 minutes (`429`).
 
 ## OpenAPI
 
@@ -51,7 +51,7 @@ Limits depend on the user's plan and the route's category (`rate_limit_category`
 | business | 120/min | 600/min | 120/min | 60/hour | 300/hour |
 | enterprise | 120/min | 1000/min | 200/min | 100/hour | 600/hour |
 
-`expensive` routes: certificate issuance, retry, and revocation, and domain verification. `renewal`: certificate renewal (`renew_certificate`), including `ifDue=true` calls that renew nothing. Counters are per route. Requests with a JWT or a user `kk_` API key are counted per user at the user's plan (all of a user's keys share one counter); service keys, unauthenticated requests and public routes are counted per client IP at the free-plan limits. A `429` response carries a `Retry-After` header in seconds. See `workflows.md` for details.
+`expensive` routes: certificate issuance, retry, and revocation, and domain verification. `renewal`: certificate renewal (`renew_certificate`), including `ifDue=true` calls that renew nothing. Counters are per route. Requests with a JWT or a user `kk_` API key are counted per user at the user's plan (all of a user's keys share one counter); service keys, unauthenticated requests and public routes are counted per client IP (IPv6 by /64 network) at the free-plan limits. A `429` response carries a `Retry-After` header in seconds. See `workflows.md` for details.
 
 ## Coverage
 
@@ -79,20 +79,25 @@ These routes refuse API keys with a `403` ("API keys cannot be used for this act
 
 | Route | Dashboard page |
 |-------|----------------|
-| `POST /auth/api-keys`, `DELETE /auth/api-keys/{id}` | API Keys. To give a machine its own key, run the browser login flow there instead |
+| `POST /auth/api-keys`, `DELETE /auth/api-keys/{id}` (revoke) | API Keys. To give a machine its own key, run the browser login flow there instead |
+| `POST /auth/github-oidc/trusts`, `DELETE /auth/github-oidc/trusts/{id}` | API Keys, GitHub Actions |
+| `POST /connectors`, `PATCH` and `DELETE /connectors/{id}`, `POST /connectors/{id}/enrollment-token` | Connectors |
 | `GET /auth/device/{userCode}`, `POST /auth/device/approve`, `POST /auth/device/deny` | The approval page linked from `start_device_login` (an agent can't approve its own login) |
 | `PATCH /users/{id}`, `DELETE /users/{id}` | Settings |
-| `POST /organizations`, `PATCH` and `DELETE /organizations/{id}`, `POST /organizations/{id}/members`, `PATCH` and `DELETE /organizations/{id}/members/{userId}`, `POST /organizations/{id}/transfer-ownership`, `POST /organizations/invitations/view` and `/accept`, `POST /organizations/invitations/{invitationId}/decline`, `DELETE /organizations/{id}/invitations/{invitationId}` | Organizations |
+| `POST /organizations`, `PATCH` and `DELETE /organizations/{id}`, `POST /organizations/{id}/members`, `PATCH` and `DELETE /organizations/{id}/members/{userId}`, `POST /organizations/{id}/transfer-ownership`, `GET /organizations/{id}/change-impact`, `POST /organizations/invitations/view` and `/accept`, `POST /organizations/invitations/{invitationId}/decline`, `DELETE /organizations/{id}/invitations/{invitationId}` | Organizations |
 | `POST /billing/checkout`, `POST /billing/portal`, `POST /billing/upgrade` | Billing |
 
 ## Intentionally Not Covered
 
-These routes exist but are not useful to agents, so they have no tool definition:
+These routes have no tool definition:
 
 | Route | Why |
 |-------|-----|
-| `GET /auth/login`, `GET /auth/register` | Browser redirects into the Authentik sign-in and sign-up flows |
+| `/reports`, `/public/reports/{token}`, `/notifications/channels`, `GET /auth/github-oidc/trusts` | Portfolio reports, alert channels and GitHub trust policies. An API key can use them; see the OpenAPI document |
+| `GET /auth/login`, `GET /auth/register`, `GET /auth/connect`, `GET /auth/logout-url` | Browser redirects into the Authentik sign-in, sign-up and sign-out flows |
+| `POST /auth/github-oidc` | Takes a GitHub Actions OIDC token; cert-action calls it |
+| `POST /connectors/enroll`, `/token`, `/rotate`, `/report`, and `PUT` and `DELETE /connectors/config` | Called by the connector itself |
 | `GET /auth/callback` | OAuth callback; needs the state cookie set during the browser redirect |
-| `POST /billing/webhook` | Stripe webhook; requires a Stripe signature |
+| `POST /billing/webhook`, `/billing/marketplace/*`, `/billing/aws-marketplace/*` | Stripe's webhook, and the marketplaces' webhooks and landing pages |
 | `GET /metrics` | Prometheus scrape endpoint for operators |
 | `GET /swagger-json`, `GET /swagger` | API documentation (see OpenAPI above) |
