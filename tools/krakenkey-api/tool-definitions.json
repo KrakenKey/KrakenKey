@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "name": "krakenkey-api",
   "description": "Tools for interacting with the KrakenKey TLS certificate management and endpoint monitoring API",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "base_url": "https://api.krakenkey.io",
   "auth": {
     "type": "bearer",
@@ -131,12 +131,16 @@
     },
     {
       "name": "list_api_keys",
-      "description": "List the API keys created by the authenticated user, newest first (metadata only, never the secret)",
+      "description": "List the API keys created by the authenticated user, newest first (metadata only, never the secret). Revoked keys are left out unless includeRevoked=true, which lists them for 30 days after they were revoked",
       "method": "GET",
       "path": "/auth/api-keys",
       "auth_required": true,
       "rate_limit_category": "read",
-      "parameters": {},
+      "parameters": {
+        "query": {
+          "includeRevoked": { "type": "boolean", "required": false }
+        }
+      },
       "response": [
         {
           "id": "string (UUID)",
@@ -246,7 +250,7 @@
     },
     {
       "name": "verify_domain",
-      "description": "Look up the hostname's DNS TXT records and mark the domain verified if one contains the verificationCode. Returns the domain immediately if it is already verified. Returns 400 if the record is missing or the DNS lookup fails. This only checks the TXT record; the _acme-challenge CNAME is checked later, when a certificate is issued",
+      "description": "Look up the hostname's DNS TXT records and mark the domain verified if one contains the verificationCode. Returns the domain immediately if it is already verified. Returns 400 if the record is missing or the DNS lookup fails, and 409 if the verification code changed during the lookup. This only checks the TXT record; the _acme-challenge CNAME is checked later, when a certificate is issued",
       "method": "POST",
       "path": "/domains/{id}/verify",
       "auth_required": true,
@@ -368,7 +372,7 @@
     },
     {
       "name": "submit_csr",
-      "description": "Submit a PEM-encoded CSR for issuance, or create a pending certificate for a customer-hosted connector by sending names and managedBy: 'connector' instead of csrPem (exactly one of the two; the connector creates the key and issues it on its next pass through renew_certificate with csrPem). Keys must be RSA >= 2048 bits or ECDSA P-256/P-384. Every name in the CSR must be a verified domain or a subdomain of one (wildcards allowed), and each name needs an _acme-challenge CNAME delegated to KrakenKey or issuance fails. Issuance is async; poll get_certificate. Resubmitting the same CSR within 15 minutes returns the original certificate instead of a new one (409 while the original request is still being created). Returns 402 when a certificate plan limit is reached",
+      "description": "Submit a PEM-encoded CSR for issuance, or create a pending certificate for a customer-hosted connector by sending names and managedBy: 'connector' instead of csrPem (exactly one of the two; the connector creates the key and issues it on its next pass through renew_certificate with csrPem). Keys must be RSA >= 2048 bits or ECDSA P-256/P-384. A CSR can hold at most 100 names. Every name in the CSR must be a verified domain or a subdomain of one (wildcards allowed), and each name needs an _acme-challenge CNAME delegated to KrakenKey or issuance fails. Issuance is async; poll get_certificate. Resubmitting the same CSR within 15 minutes returns the original certificate instead of a new one (409 while the original request is still being created). Returns 402 when a certificate plan limit is reached; issued certificates that were deleted still count toward the monthly limit",
       "method": "POST",
       "path": "/certs/tls",
       "auth_required": true,
@@ -387,7 +391,7 @@
     },
     {
       "name": "get_certificate",
-      "description": "Get a certificate and its status. When status is 'issued', crtPem holds the leaf certificate and chainPem the intermediates. crtPem and chainPem are null while a renewal is running and after a failure",
+      "description": "Get a certificate and its status. When status is 'issued', crtPem holds the leaf certificate and chainPem the intermediates. Both stay readable while a renewal runs and after it fails; they are null before issuance, and after a failure that leaves no valid certificate",
       "method": "GET",
       "path": "/certs/tls/{id}",
       "auth_required": true,
@@ -469,7 +473,7 @@
     },
     {
       "name": "renew_certificate",
-      "description": "Renew an issued certificate. Without a body the stored CSR is reused, so the key pair stays the same; send csrPem to renew with a new key (the CSR must carry exactly the certificate's names, otherwise 400). With ifDue=true it only renews when the certificate is due and otherwise returns 200 with skipped: true. Only works when status is 'issued'. Never refused for a plan limit: 201 with queued: false when it starts, 202 with queued: true when the account's concurrent pending slots are full (status renewing, renewalQueuedAt set; it starts on its own as earlier requests finish, so don't call renew again). 409 if the certificate is already renewing (running or waiting) or another renew request won the race; with ifDue=true an already renewing certificate returns 200 with skipped: true and reason 'in_progress' instead. Completing an awaiting_csr certificate is a new certificate and can still get 402. Async; poll get_certificate until status leaves 'renewing'. The current crtPem and chainPem stay readable throughout. 'issued' with a new crtPem means renewed; 'issued' with renewalFailedAt set means the renewal failed and the current certificate was kept (failureReason says why); 'failed' means it failed after the certificate had expired. After a failed renewal, ifDue=true skips as not_due with retryAfter until the next automatic attempt (at most 20 hours after the failure, sooner close to expiry, at least 2 hours). A failed renewal with a new csrPem puts the previous CSR back, so send the new CSR again to retry with that key",
+      "description": "Renew an issued certificate. Without a body the stored CSR is reused, so the key pair stays the same; send csrPem to renew with a new key (the CSR must carry exactly the certificate's names, otherwise 400). With ifDue=true it only renews when the certificate is due and otherwise returns 200 with skipped: true. Works when status is 'issued', and every name must still be under a verified domain. A connector (managedBy 'connector') also sends csrPem to issue an awaiting_csr certificate, or to issue a 'failed' one again (status pending; at most once an hour, 409 sooner). Never refused for a plan limit: 201 with queued: false when it starts, 202 with queued: true when the account's concurrent pending slots are full (status renewing, renewalQueuedAt set; it starts on its own as earlier requests finish, so don't call renew again). 409 if the certificate is already renewing (running or waiting) or another renew request won the race; with ifDue=true an already renewing certificate returns 200 with skipped: true and reason 'in_progress' instead. Issuing an awaiting_csr or failed certificate falls under the plan limits (402). Async; poll get_certificate until status leaves 'renewing'. The current crtPem and chainPem stay readable throughout. 'issued' with a new crtPem means renewed; 'issued' with renewalFailedAt set means the renewal failed and the current certificate was kept (failureReason says why); 'failed' means it failed after the certificate had expired. After a failed renewal, ifDue=true skips as not_due with retryAfter until the next automatic attempt (at most 20 hours after the failure, sooner close to expiry, at least 2 hours). A failed renewal with a new csrPem puts the previous CSR back, so send the new CSR again to retry with that key",
       "method": "POST",
       "path": "/certs/tls/{id}/renew",
       "auth_required": true,
@@ -487,7 +491,7 @@
       },
       "response": {
         "id": "number",
-        "status": "string (renewing, or issued when skipped)",
+        "status": "string (renewing; pending when it issues an awaiting_csr or failed certificate; issued when skipped)",
         "skipped": "boolean (ifDue only)",
         "queued": "boolean (when not skipped: true if waiting for a free concurrent pending slot, HTTP 202)",
         "reason": "string (when skipped: not_due, or in_progress when a renewal is already running or waiting)",
@@ -498,7 +502,7 @@
     },
     {
       "name": "retry_certificate",
-      "description": "Re-queue issuance of a failed certificate using its original CSR (status 'failed'; same plan limits as issuance, 402; a scoped key needs certs:issue). On an issued certificate whose last renewal failed (renewalFailedAt set), renews it again like renew_certificate instead (status renewing, no plan limits, 202 with queued: true when waiting for a slot; a scoped key needs certs:renew). 400 otherwise. Fix the cause first (for example a missing _acme-challenge CNAME), since permanent failures repeat",
+      "description": "Re-queue issuance of a failed certificate using its original CSR (status 'failed'; same plan limits as issuance, 402; a scoped key needs certs:issue). On an issued certificate whose last renewal failed (renewalFailedAt set), renews it again like renew_certificate instead (status renewing, no plan limits, 202 with queued: true when waiting for a slot; a scoped key needs certs:renew). 400 otherwise, or when a name is no longer under a verified domain. Fix the cause first (for example a missing _acme-challenge CNAME), since permanent failures repeat",
       "method": "POST",
       "path": "/certs/tls/{id}/retry",
       "auth_required": true,
@@ -516,7 +520,7 @@
     },
     {
       "name": "revoke_certificate",
-      "description": "Revoke an issued certificate with the CA. Works when status is 'issued', and only on certificates the caller created (not other org members'). Synchronous: returns status 'revoked' on success; on a CA error returns 500 and the status goes back to 'issued'. A certificate whose renewal is still waiting (status renewing, renewalQueuedAt set) can be revoked too; the waiting renewal is dropped. 409 if the certificate changed state meanwhile (for example the waiting renewal started)",
+      "description": "Revoke an issued certificate with the CA. Works when status is 'issued', on certificates the caller created; owners and admins of an organization can revoke any member's (404 for others). Synchronous: returns status 'revoked' on success; on a CA error returns 500 and the status goes back to 'issued'. If the API stops in between, the certificate stays 'revoking' and the revocation is finished within about half an hour. A certificate whose renewal is still waiting (status renewing, renewalQueuedAt set) can be revoked too; the waiting renewal is dropped. 409 if the certificate changed state meanwhile (for example the waiting renewal started)",
       "method": "POST",
       "path": "/certs/tls/{id}/revoke",
       "auth_required": true,
@@ -536,7 +540,7 @@
     },
     {
       "name": "delete_certificate",
-      "description": "Delete a certificate record. Only works when status is 'failed' or 'revoked' (400 otherwise)",
+      "description": "Delete a certificate record. Only works when status is 'failed', 'revoked' or 'awaiting_csr' (400 otherwise). An issued certificate still counts toward that month's limit after it is deleted",
       "method": "DELETE",
       "path": "/certs/tls/{id}",
       "auth_required": true,
@@ -585,7 +589,7 @@
     },
     {
       "name": "create_endpoint",
-      "description": "Register a host:port for TLS monitoring and request an immediate scan. If the caller already has an endpoint with the same host and port, that endpoint is updated (label, sni, extra probes and regions merged) and returned. Returns 403 when the plan's monitored endpoint limit is reached; hosted regions are subject to the add_hosted_region limits",
+      "description": "Register a host:port for TLS monitoring and request an immediate scan. If the caller already has an endpoint with the same host and port, that endpoint is updated (label, sni, extra probes and regions merged) and returned, and a scan is requested only once the plan interval has passed since the last request. Returns 403 when the plan's monitored endpoint limit is reached; hosted regions are subject to the add_hosted_region limits",
       "method": "POST",
       "path": "/endpoints",
       "auth_required": true,
@@ -618,7 +622,7 @@
     },
     {
       "name": "update_endpoint",
-      "description": "Update an endpoint. Host and port cannot be changed. probeIds and hostedRegions, when provided, replace the existing assignments entirely",
+      "description": "Update an endpoint. Host and port cannot be changed. probeIds and hostedRegions, when provided, replace the existing assignments entirely; those in both the old and new list stay as they are. Returns 400 for an unknown probe ID and 403 for a plan limit; nothing is changed when any part is refused",
       "method": "PATCH",
       "path": "/endpoints/{id}",
       "auth_required": true,
@@ -895,7 +899,7 @@
     },
     {
       "name": "submit_probe_report",
-      "description": "Submit TLS scan results from a registered probe (404 if the probeId is not registered). Each result is matched by host, port and SNI: a connected probe's results to the caller's endpoints assigned to that probe, a hosted probe's to endpoints in the region it registered with. A result that arrives sooner than the endpoint's plan interval after this probe's previous one (see get_probe_config) is skipped and counted in tooSoon, unless a scan was requested since. Use mode 'connected' with a user API key; 'hosted' is reserved for KrakenKey-operated probes using a service key, and standalone results are not stored. Results with no matching endpoint are skipped, not rejected",
+      "description": "Submit TLS scan results from a registered probe (404 if the probeId is not registered), at most 1,000 results and 2 MB per request. Sets a stale probe back to active. Each result is matched by host, port and SNI: a connected probe's results to the active endpoints assigned to that probe (other organization members' included), a hosted probe's to endpoints in the region it registered with. A result that arrives sooner than the endpoint's plan interval after this probe's previous one (see get_probe_config) is skipped and counted in tooSoon, unless a scan was requested since. Use mode 'connected' with a user API key; 'hosted' is reserved for KrakenKey-operated probes using a service key, and standalone results are not stored. Results with no matching endpoint are skipped, not rejected",
       "method": "POST",
       "path": "/probes/report",
       "auth_required": true,
@@ -925,7 +929,7 @@
     },
     {
       "name": "get_probe_config",
-      "description": "Fetch the endpoints a probe should scan. With a user API key or JWT (connected probe): active endpoints owned by the caller that are assigned to this probe. With a service key (hosted probe): all active endpoints that have a hosted region matching the probe's registered region. Returns 404 if the probe is not registered",
+      "description": "Fetch the endpoints a probe should scan. With a user API key or JWT (connected probe): active endpoints assigned to this probe, owned by the caller or a member of their organization. With a service key (hosted probe): all active endpoints that have a hosted region matching the probe's registered region. Returns 404 if the probe is not registered",
       "method": "GET",
       "path": "/probes/{probeId}/config",
       "auth_required": true,
@@ -1000,7 +1004,7 @@
         "ownerId": "string",
         "status": "string (active | dissolving)",
         "createdAt": "ISO8601",
-        "members": [{ "id": "string", "username": "string", "email": "string", "role": "string (owner | admin | member | viewer)", "organizationId": "string" }]
+        "members": [{ "id": "string", "username": "string", "email": "string", "displayName": "string | null", "role": "string (owner | admin | member | viewer)" }]
       }
     },
     {
@@ -1073,7 +1077,7 @@
     },
     {
       "name": "preview_upgrade",
-      "description": "Preview the immediate charge for upgrading an active paid subscription to a higher plan, as Stripe will charge it: the new price for the rest of the period less the unused time on the current plan. Changing interval in the same upgrade starts a new billing period now. Returns 404 with no active paid subscription (from free, the user upgrades on the Billing page in the dashboard), 400 if the target is not higher than the current plan or can't be bought, 409 for a Microsoft Marketplace subscription",
+      "description": "Preview the immediate charge for upgrading an active paid subscription to a higher plan, as Stripe will charge it: the new price for the rest of the period less the unused time on the current plan. Changing interval in the same upgrade starts a new billing period now. Returns 404 with no active paid subscription (from free, the user upgrades on the Billing page in the dashboard), 400 if the target is not higher than the current plan or can't be bought, 409 for a subscription billed through Microsoft Marketplace or AWS Marketplace",
       "method": "POST",
       "path": "/billing/upgrade/preview",
       "auth_required": true,

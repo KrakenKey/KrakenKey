@@ -1,6 +1,6 @@
 # KrakenKey CLI Workflows
 
-Common multi-step workflows using the `krakenkey` CLI (v0.9.1). See [README.md](README.md) for global flags, output formats, and exit codes.
+Common multi-step workflows using the `krakenkey` CLI (v0.9.2). See [README.md](README.md) for global flags, output formats, and exit codes.
 
 Global flags (`--output`, `--api-key`, `--api-url`, `--no-color`) go **before** the command.
 
@@ -55,7 +55,7 @@ krakenkey --output json cert show 42 | jq -r '.status'
 krakenkey --output json domain list | jq '[.[] | select(.isVerified)]'
 ```
 
-Errors are written to stderr as `{"error":"..."}` and warnings as `{"warning":"..."}`. Delete and remove commands, `auth login --api-key`, and `auth logout` print nothing on success, so check the exit code. Informational notes are not printed in JSON mode; read the fields instead (for example `skipped`, `reason` and `retryAfter` from `cert renew --if-due`).
+Errors are written to stderr as `{"error":"..."}` and warnings as `{"warning":"..."}`. Delete and remove commands, `auth login --api-key`, and `auth logout` print nothing on success, so check the exit code. Informational notes are not printed in JSON mode; read the fields instead (for example `skipped`, `reason`, `retryAfter` and `savedFiles` from `cert renew --if-due --wait`).
 
 ## 3. Domain Setup (TXT + CNAME)
 
@@ -111,11 +111,13 @@ This writes, in the current directory:
 
 | File | Contents |
 |------|----------|
-| `example.com.key` | Private key (mode 0600), written before submission |
-| `example.com.csr` | CSR, written before submission |
+| `example.com.key` | Private key (mode 0600) |
+| `example.com.csr` | CSR |
 | `example.com.crt` | Leaf certificate, written after issuance |
 | `example.com.chain.crt` | Intermediate chain, written after issuance |
 | `example.com.fullchain.crt` | Leaf + intermediates, written after issuance |
+
+The key and CSR are written before the request is sent, unless there is already a key at `--key-out`. In that case (CLI v0.9.2 and later) the new key waits at `<key-out>.pending` and all files are installed together once the certificate is issued, so a server keeps working until then. If the request is refused, the old key stays and the pending one is removed; if issuance fails or the wait times out, the error gives the command that finishes the job.
 
 Most web servers (nginx, Caddy, HAProxy) want the full chain. Override paths as needed:
 
@@ -127,13 +129,13 @@ krakenkey cert issue --domain example.com --wait \
 
 `--wait` polls every 15s for up to 10m (`--poll-interval`, `--poll-timeout`). If it times out, the CLI exits 1 but does not cancel anything; keep polling with `cert show` and fetch the files with `cert download`.
 
-If you pass `--chain-out` or `--fullchain-out` and that file cannot be written (for example the chain fetch fails), the command exits 1 after saving the leaf, and the error gives the `cert download` command to fetch the chain later. Without those flags a missing chain file is only a warning.
+Files are replaced only once all of them are ready; if one can't be written, none is replaced and the command exits 1. If you pass `--chain-out` or `--fullchain-out` and that file can't be fetched, the command exits 1 after saving the leaf, and the error gives the `cert download` command to fetch the chain later. Without those flags a missing chain file is only a warning.
 
 Auto-renewal is on by default. To turn it off at issuance, pass `--auto-renew=false` (CLI v0.8.1 and later). Always use the `=` form: `--auto-renew false` with a space turns it on.
 
 ### Issue, poll, download (scripted)
 
-Without `--wait`, only the key and CSR are written. Poll the status and download when it reaches `issued`:
+Without `--wait`, only the key and CSR are written; a key that was already there is kept as `<key-out>.bak`. Poll the status and download when it reaches `issued`:
 
 ```bash
 export KK_OUTPUT=json
@@ -185,7 +187,7 @@ krakenkey cert retry <cert-id> --wait \
   --out ./example.com.crt --fullchain-out ./example.com.fullchain.crt
 ```
 
-The private key from the original `cert issue` stays valid, because retry reuses the same CSR. `retry --wait` writes the certificate, chain and full chain once issuance finishes (default names `<cn>.crt`, `<cn>.chain.crt`, `<cn>.fullchain.crt`), so no `cert download` is needed. If it fails again, nothing is written and it exits 1 with the reason. CLI releases before v0.7.1 wrote nothing after `retry --wait`; with those, run `cert download` afterward.
+The private key from the original `cert issue` stays valid, because retry reuses the same CSR. `retry --wait` writes the certificate, chain and full chain once issuance finishes (default names `<cn>.crt`, `<cn>.chain.crt`, `<cn>.fullchain.crt`), so no `cert download` is needed. It writes nothing and exits 1 if the certificate is for another key than the one in place. If it fails again, nothing is written and it exits 1 with the reason. CLI releases before v0.7.1 wrote nothing after `retry --wait`; with those, run `cert download` afterward.
 
 ## 6. Renewal
 
@@ -202,7 +204,7 @@ When the account's concurrent pending slots are full (for example many certifica
 
 ### Scheduled renewal with `--if-due`
 
-For cron jobs and systemd timers, use `--if-due`. The API then renews only when the certificate is inside the plan's renewal window; otherwise it skips, nothing is written, and the command exits 0. Pass explicit output paths, because the default `./<cn>.crt` paths depend on the working directory.
+For cron jobs and systemd timers, use `--if-due`. The API then renews only when the certificate is inside the plan's renewal window; otherwise it skips, and the command exits 0. With `--wait`, a run that isn't due also saves KrakenKey's current certificate over output files that are missing or outdated, so files stay current when KrakenKey renewed on its own (CLI v0.9.2 and later; with older releases, run `cert download` after it). Pass explicit output paths: the default `./<cn>.crt` paths depend on the working directory, and default files are only updated if they exist.
 
 ```bash
 krakenkey --output json cert renew 42 --if-due --wait \
@@ -214,12 +216,14 @@ What the JSON output looks like:
 
 | Case | Output |
 |------|--------|
-| Not due | `{"id": 42, "status": "issued", "skipped": true, "reason": "not_due", "expiresAt": "...", "renewalWindowDays": 30}`. Never polled, even with `--wait` |
+| Not due | `{"id": 42, "status": "issued", "skipped": true, "reason": "not_due", "expiresAt": "...", "renewalWindowDays": 30}`. With `--wait`, plus `"savedFiles": ["/etc/ssl/krakenkey/example.crt", ...]` when files were missing or outdated |
 | Not due, last renewal failed recently | As above, plus `"retryAfter": "..."`: `--if-due` skips until then. Renew without `--if-due` to try sooner |
 | Renewal already running or waiting | `{"id": 42, "status": "renewing", "skipped": true, "reason": "in_progress", "queued": ...}`; no second renewal is started. With `--wait` the CLI waits for that renewal instead and prints the certificate (or exits 1 if it failed) |
 | Renewed | With `--wait`, the renewed certificate record. Without it, the renew response with `"skipped": false` |
 
-Branch on `skipped` and `reason`, not on text output. Text mode prints a note instead, such as `Certificate 42 is not due for renewal (expires 2026-12-01, renewal window 30 days)` or `A renewal of certificate 42 is already running; not starting another`. An API without `ifDue` support renews anyway, and the CLI prints a note saying so. CLI releases before v0.8.2 report an `in_progress` skip as "not due" and do not wait for it.
+Reload the server when a certificate record comes back or `savedFiles` is set. A run that isn't due exits 1 and writes nothing when KrakenKey's certificate is for another private key than the one in place, a file also holds a private key, or the current certificate can't be fetched.
+
+Branch on `skipped`, `reason` and `savedFiles`, not on text output. Text mode prints a note instead, such as `Certificate 42 is not due for renewal (expires 2026-12-01, renewal window 30 days)` or `A renewal of certificate 42 is already running; not starting another`. An API without `ifDue` support renews anyway, and the CLI prints a note saying so. CLI releases before v0.8.2 report an `in_progress` skip as "not due" and do not wait for it.
 
 ### Renew with a new key
 

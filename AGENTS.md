@@ -135,14 +135,16 @@ OpenAPI spec: `GET /swagger-json` (always available). Swagger UI: `GET /swagger`
 Five methods, all via `Authorization: Bearer <token>`:
 
 1. **JWT** -- obtained through Authentik OAuth flow (`/auth/login` -> callback -> JWT). `GET /auth/login?source=microsoft` goes straight to Microsoft sign-in (work, school or personal account) and creates the KrakenKey account on first sign-in; `GET /auth/connect?source=microsoft` has the user sign in to an existing account first, then links the Microsoft account to it. The dashboard shows the Microsoft buttons only when `KK_MICROSOFT_LOGIN_ENABLED` is `true`.
-2. **User API Key** -- persistent keys prefixed `kk_`, created in the dashboard or through the browser login (`/auth/device/*`, `krakenkey auth login --web`). Used by CLI and connected probes. A key can be limited to scopes (for example `certs:read`, `certs:renew`, `account:read`) and to specific domains, certificates and source IPs; keys without limits keep full access.
+2. **User API Key** -- persistent keys prefixed `kk_`, created in the dashboard or through the browser login (`/auth/device/*`, `krakenkey auth login --web`). Used by CLI and connected probes. A key can be limited to scopes (for example `certs:read`, `certs:renew`, `account:read`) and to specific domains, certificates and source IPs; keys without limits keep full access. A key limited only to certificates can read domains and endpoints but not change them (`403`).
 3. **Service Key** -- internal keys prefixed `kk_svc_`, for hosted probe infrastructure. Seeded from `KK_PROBE_API_KEY` env var.
-4. **GitHub Actions OIDC** -- a workflow exchanges its OIDC token at `POST /auth/github-oidc` for a short-lived `kk_` key. The token must match a trust policy the user created (repository id, allowed refs, environment, events, workflow file, scopes, allowed certificates). Runs started by `pull_request_target`, `workflow_run`, `check_run`, `check_suite`, `status`, `issue_comment`, `issues`, `discussion`, `discussion_comment`, `fork`, `watch` or `gollum` are refused unless the policy lists that event in `allowedEvents`, because people outside the repository can trigger them while the token still carries the branch's ref. cert-action does this when no `api-key` input is set.
+4. **GitHub Actions OIDC** -- a workflow exchanges its OIDC token at `POST /auth/github-oidc` for a short-lived `kk_` key. The token must match a trust policy the user created (repository id, allowed refs, environment, events, workflow file, scopes, allowed certificates). Runs started by `pull_request_target`, `workflow_run`, `check_run`, `check_suite`, `status`, `issue_comment`, `issues`, `discussion`, `discussion_comment`, `fork`, `watch` or `gollum` are refused unless the policy lists that event in `allowedEvents`, because people outside the repository can trigger them while the token still carries the branch's ref. Always send the policy's id (`trustId`; `trust-id` in cert-action): any account can add a policy for a repository, and without the id several matching policies give `409`. cert-action uses OIDC when no `api-key` input is set.
 5. **Connector identity** -- a customer-hosted connector enrolls once with a one-time `kkce_` token from the dashboard and an ECDSA P-384 public key (`POST /connectors/enroll` with `keyAlgorithm: "ecdsa-p384"`; connectors from before P-384 support enroll with Ed25519, and rotate to P-384 on their own), then signs a timestamped, nonce-protected assertion at `POST /connectors/token` for a one-hour `kk_` key carrying the connector's scopes (`certs:read`, `certs:renew`) and certificate/domain restrictions. Revoking the connector, rotating its key, or editing its restrictions revokes its live keys.
 
 The probe endpoints (`/probes/*`) accept either user API keys or service keys (dual auth). All other authenticated endpoints accept JWT or user API keys, except those marked "JWT only": API keys get `403` there (`@SessionOnly()`, enforced in `JwtOrApiKeyGuard`), so a key can't create or delete keys, change or delete the user, write to organizations, or start billing changes. A request made with an API key is never treated as admin. The full list is pinned in `backend/src/auth/decorators/session-only.decorator.spec.ts`.
 
-In an organization each member has a role: `owner`, `admin`, `member` or `viewer`. Viewers are read-only: authenticated write routes return `403` for them, except those that only touch the caller's own credentials or account (API keys, trust policies, device login approval, revoking a connector, profile and user record, leaving an organization), creating an organization, accepting or declining an invitation, feedback, probe reports and connector reports. Billing actions (checkout, portal, upgrade and its preview, and linking or activating a marketplace purchase) are for the organization owner only (`403` for other members). The viewer exceptions are pinned in `backend/src/auth/decorators/roles.coverage.spec.ts`.
+In an organization each member has a role: `owner`, `admin`, `member` or `viewer`. Viewers are read-only: authenticated write routes return `403` for them, except those that only touch the caller's own credentials or account (API keys, trust policies, device login approval, revoking a connector, deleting a report's share link, profile and user record, leaving an organization), creating an organization, accepting or declining an invitation, feedback, probe reports and connector reports. Billing actions (checkout, portal, upgrade and its preview, and linking or activating a marketplace purchase) are for the organization owner only (`403` for other members). Members revoke only their own certificates; owners and admins can revoke any in the organization. The viewer exceptions are pinned in `backend/src/auth/decorators/roles.coverage.spec.ts`.
+
+A member who leaves or is removed keeps their domains and certificates, but the domains become unverified with new TXT codes, and probe assignments shared with the other members end. A connector acts for the member who created it, so it stops renewing certificates of members it no longer shares an organization with, and all of them when that member becomes a viewer or the organization is deleted. `GET /organizations/:id/change-impact` lists what a change would affect.
 
 ### Endpoints
 
@@ -161,7 +163,7 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 | PATCH | `/auth/profile` | Yes | Update profile / notification prefs |
 | GET | `/auth/api-keys` | Yes | List API keys |
 | POST | `/auth/api-keys` | JWT only | Create API key (returns `kk_...` once) |
-| DELETE | `/auth/api-keys/:id` | JWT only | Delete API key |
+| DELETE | `/auth/api-keys/:id` | JWT only | Revoke API key (listed for 30 more days with `?includeRevoked=true`) |
 | POST | `/auth/confirm-auto-renewal` | Yes | Confirm auto-renewal intent |
 | POST | `/auth/device/code` | No | Start a CLI browser login (device flow) |
 | POST | `/auth/device/token` | No | Poll a browser login; returns a new API key once approved |
@@ -175,12 +177,12 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 | GET | `/domains` | Yes | List domains |
 | POST | `/domains` | Yes | Register domain |
 | GET | `/domains/:id` | Yes | Get domain details |
-| POST | `/domains/:id/verify` | Yes | Trigger DNS verification |
+| POST | `/domains/:id/verify` | Yes | Trigger DNS verification; `409` when the code changed during the lookup |
 | DELETE | `/domains/:id` | Yes | Delete domain |
 | GET | `/endpoints` | Yes | List monitored endpoints |
-| POST | `/endpoints` | Yes | Create monitored endpoint (plan limit enforced) |
+| POST | `/endpoints` | Yes | Create monitored endpoint (plan limit enforced); for a host and port you already monitor, updates it and adds the probes and regions |
 | GET | `/endpoints/:id` | Yes | Get endpoint details |
-| PATCH | `/endpoints/:id` | Yes | Update endpoint (sni, label, isActive; probeIds and hostedRegions replace the current assignments) |
+| PATCH | `/endpoints/:id` | Yes | Update endpoint (sni, label, isActive; probeIds and hostedRegions replace the current assignments); all or nothing |
 | DELETE | `/endpoints/:id` | Yes | Delete endpoint |
 | POST | `/endpoints/:id/regions` | Yes | Add hosted probe region (hosted endpoint limit by plan; 1 on Starter) |
 | DELETE | `/endpoints/:id/regions/:region` | Yes | Remove hosted probe region |
@@ -194,7 +196,7 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 | DELETE | `/endpoints/:id/probes/:probeId` | Yes | Unassign a connected probe |
 | POST | `/probes/register` | Dual | Register or heartbeat a probe |
 | POST | `/probes/report` | Dual | Submit scan results |
-| GET | `/probes/:probeId/config` | Dual | Fetch endpoint list for probe |
+| GET | `/probes/:probeId/config` | Dual | Fetch endpoint list for probe, including other organization members' endpoints it is assigned to |
 | GET | `/certs/tls` | Yes | List certificates |
 | POST | `/certs/tls` | Yes | Submit CSR for issuance, or `{ names, managedBy: "connector" }` for a pending certificate a connector issues |
 | GET | `/certs/tls/:id` | Yes | Get certificate details |
@@ -204,7 +206,7 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 | POST | `/certs/tls/:id/renew` | Yes | Renew certificate; optional `csrPem` body rotates the key, `?ifDue=true` skips when not due; `202` when it waits for a free pending slot |
 | POST | `/certs/tls/:id/retry` | Yes | Retry failed issuance, or renew again after a failed renewal |
 | POST | `/certs/tls/:id/revoke` | Yes | Revoke certificate |
-| DELETE | `/certs/tls/:id` | Yes | Delete failed/revoked cert |
+| DELETE | `/certs/tls/:id` | Yes | Delete a `failed`, `revoked` or `awaiting_csr` cert |
 | GET | `/notifications/channels` | Yes | List alert channels (Slack, Teams, signed webhook) |
 | POST | `/notifications/channels` | Yes | Create an alert channel |
 | PATCH | `/notifications/channels/:id` | Yes | Update an alert channel |
@@ -224,7 +226,7 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 | GET | `/users` | Yes | List users (admin only) |
 | GET | `/users/:id` | Yes | Get user (own record or admin) |
 | PATCH | `/users/:id` | JWT only | Update user (own record or admin; only an admin can change `email`) |
-| DELETE | `/users/:id` | JWT only | Delete user, cascades and cancels their Stripe subscription (own record or admin); `409` while they own an organization or a marketplace bills them, `503` when Stripe can't be reached (nothing is deleted) |
+| DELETE | `/users/:id` | JWT only | Delete user, cascades, revokes their valid certificates and cancels their Stripe subscription (own record or admin); `409` while they own an organization or a marketplace bills them, `503` when Stripe can't be reached (nothing is deleted) |
 | POST | `/organizations` | JWT only | Create organization |
 | GET | `/organizations/invitations` | Yes | Your pending organization invitations (only `id` and `expiresAt`; the details are in the invitation email) |
 | POST | `/organizations/invitations/view` | JWT only | Show the invitation for an emailed link (`{ "token" }`) |
@@ -234,6 +236,7 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 | PATCH | `/organizations/:id` | JWT only | Update org |
 | DELETE | `/organizations/:id` | JWT only | Delete org (owner only) |
 | POST | `/organizations/:id/members` | JWT only | Invite member: emails a one-time link (7 days) the user must accept; `503` when the email can't be sent, and nobody is invited; for a current member, changes the role |
+| GET | `/organizations/:id/change-impact` | JWT only | What a change affects (`?change=member_leaves`, `member_becomes_viewer` or `organization_deleted`, `&userId=`): domains, certificates, connector certificates |
 | GET | `/organizations/:id/invitations` | Yes | List the org's pending invitations (owner or admin) |
 | DELETE | `/organizations/:id/invitations/:invitationId` | JWT only | Withdraw an invitation (owner or admin) |
 | PATCH | `/organizations/:id/members/:userId` | JWT only | Update member role |
@@ -273,7 +276,7 @@ In an organization each member has a role: `owner`, `admin`, `member` or `viewer
 
 "Dual" auth means the endpoint accepts either a user API key (`kk_`) or a service key (`kk_svc_`). "OIDC" means the bearer token is a GitHub Actions OIDC token, not a KrakenKey credential. "Token" and "Signed" routes take no bearer: they carry an enrollment token or a signature in the body, verified with the algorithm stored for the connector (ECDSA P-384 with SHA-384, or Ed25519). "Connector key" means a short-lived key issued to a connector.
 
-The `/billing/marketplace/*` (Microsoft) and `/billing/aws-marketplace/*` routes serve the dashboard's `/marketplace` and `/aws-marketplace` landing pages and the marketplaces themselves, so they are left out of `/swagger-json`. Apart from the two `status` routes, `GET /billing/aws-marketplace/register` and `DELETE /billing/aws-marketplace/pending`, they return `404` unless the installation sells through that marketplace (`KK_MARKETPLACE_ENABLED`, `KK_AWS_MARKETPLACE_ENABLED`).
+The `/billing/marketplace/*` (Microsoft) and `/billing/aws-marketplace/*` routes serve the dashboard's `/marketplace` and `/aws-marketplace` landing pages and the marketplaces themselves, so they are left out of `/swagger-json`. Apart from the two `status` routes, `GET /billing/aws-marketplace/register` and `DELETE /billing/aws-marketplace/pending`, they return `404` unless the installation sells through that marketplace (`KK_MARKETPLACE_ENABLED`, `KK_AWS_MARKETPLACE_ENABLED`). The Microsoft webhook answers whenever the Entra tenant and client ids are set, so existing subscriptions stay managed with sales off.
 
 ### Error Format
 
@@ -291,7 +294,7 @@ All errors follow this structure:
 
 Validation errors return `message` as an array of strings. Branch on `statusCode`, not on `error`. An unexpected `500` always says `Internal server error`; the details are only in the API log.
 
-A malformed id in the URL gets `400` with `The id in the URL is not valid`; an id that doesn't exist, or isn't yours, gets `404`. A request body the API can't read gets `400` (malformed JSON, or a compressed body that doesn't decompress), `413` (too large: 100 kB, or 2 MB for connector reports and config summaries, before and after decompression) or `415` (unknown `Content-Encoding` or charset).
+A malformed id in the URL gets `400` with `The id in the URL is not valid`; an id that doesn't exist, or isn't yours, gets `404`. A request body the API can't read gets `400` (malformed JSON, or a compressed body that doesn't decompress), `413` (too large: 100 kB, or 2 MB for probe reports, connector reports and config summaries, before and after decompression) or `415` (unknown `Content-Encoding` or charset).
 
 Plan limit errors return `402` (domains, API keys, certificates, connectors, alert channels, GitHub OIDC trust policies, organization members, and creating an organization on Starter) or `403` (monitored endpoints, hosted regions and hosted endpoints, hosts per report), with a readable `message` such as `Monthly certificate limit reached`. On top of the standard fields, they carry `code: "plan_limit_exceeded"` and, where they apply, `limit`, `current`, `plan` and `upgradeTo` (the next plan up; `enterprise` from Business). The connector, alert channel, trust policy and member limits always include `upgradeTo` and a message that names it:
 
@@ -308,7 +311,7 @@ Plan limit errors return `402` (domains, API keys, certificates, connectors, ale
 }
 ```
 
-Existing resources over a limit keep working (for example after a downgrade); only creating another one is refused.
+Existing resources over a limit keep working (for example after a downgrade); only creating another one is refused. Requests that count against a limit run one at a time per account or organization; one that waits longer than 5 seconds gets `409` (`Another change to this account is in progress. Try again in a moment.`).
 
 ### Rate Limiting
 
@@ -327,7 +330,7 @@ Connector routes have their own limits: `POST /connectors/enroll` and `/connecto
 
 A `429` carries a `Retry-After` header (seconds); back off for at least that long. Allowed responses carry `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
-Separately, 10 failed API key attempts from one IP within 15 minutes lock that IP out of API key auth for 15 minutes (also `429`, message `Too many failed API key attempts`). An agent looping on a bad or revoked key will lock itself out; stop on the first `401` instead of retrying.
+Separately, 10 requests with a failed API key from one IPv4 address or IPv6 /64 network within 15 minutes lock it out of API key auth for 15 minutes (also `429`, message `Too many failed API key attempts`). An agent looping on a bad or revoked key will lock itself out; stop on the first `401` instead of retrying. A `503` with `Too many API keys are being checked` is temporary: retry after a few seconds.
 
 ### Plan Limits
 
@@ -353,7 +356,7 @@ Plan ids are `free`, `pro`, `business` and `enterprise`. The free plan is called
 | GitHub OIDC trust policies | 2 | 10 | 50 | custom |
 | Organization members (owner included) | no organizations | 3 | unlimited | unlimited |
 
-Counts are pooled across an organization's members. Every plan includes hosted monitoring: Starter gets one hosted endpoint, so it can try KrakenKey's hosted probes (US East today) without a probe of its own. `GET /probes/:probeId/config` returns each endpoint's `interval` from its owner's plan, and `POST /probes/report` skips results that arrive sooner than that (counted in `tooSoon`).
+Counts are pooled across an organization's members. The monthly count includes issued certificates that were deleted since. Every plan includes hosted monitoring: Starter gets one hosted endpoint, so it can try KrakenKey's hosted probes (US East today) without a probe of its own. `GET /probes/:probeId/config` returns each endpoint's `interval` from its owner's plan, and `POST /probes/report` skips results that arrive sooner than that (counted in `tooSoon`).
 
 ### Billing
 
@@ -363,26 +366,27 @@ An account, or the organization it belongs to, has at most one live subscription
 
 A plan applies only once its first payment clears: a checkout paid by bank debit, or by a card waiting for authentication, leaves the subscription `incomplete` with Starter limits until Stripe activates it. After a failed renewal payment the subscription is `past_due` and keeps its paid limits for 14 days from the first failure (30 days when Microsoft suspends a Marketplace subscription); `pastDueSince` and `graceEndsAt` give the dates, and the owner gets one payment-failed email. It drops to Starter when the grace period ends, when the subscription becomes `unpaid`, or when it is canceled. An AWS Marketplace plan stops applying 24 hours after the end of its contract term unless AWS reports a renewal.
 
-`scheduledChange` (`plan`, `interval`, `effectiveAt`) reports a downgrade or a yearly-to-monthly switch that the billing portal scheduled for the end of the period. It is `null` when nothing is scheduled, for marketplace subscriptions, and when Stripe can't be reached; a pending cancellation shows in `cancelAtPeriodEnd` instead. An upgrade cancels the scheduled change (the preview says so in `cancelsScheduledChange`). `POST /billing/upgrade` charges the prorated amount at once and changes nothing when the payment fails (`402`); send the preview's `prorationDate` so the charge matches the preview.
+`scheduledChange` (`plan`, `interval`, `effectiveAt`) reports a downgrade or a yearly-to-monthly switch that the billing portal scheduled for the end of the period. It is `null` when nothing is scheduled, for marketplace subscriptions, and when Stripe can't be reached; a pending cancellation shows in `cancelAtPeriodEnd` instead. An upgrade cancels the scheduled change (the preview says so in `cancelsScheduledChange`) and a pending cancellation. `POST /billing/upgrade` charges the prorated amount at once and changes nothing when the payment fails (`402`); send the preview's `prorationDate` so the charge matches the preview.
 
 ### Certificate Lifecycle
 
 ```
 awaiting_csr -> pending  (connector sends its CSR via renew)
 pending -> issuing -> issued -> renewing -> issued (renewed, or renewal failed: same cert, renewalFailedAt set)
-                  \-> failed  (retry possible)
+                  \-> failed  (retry or delete possible)
+failed -> pending  (retry, or the connector sends a new CSR via renew)
 issued -> revoking -> revoked (delete possible)
 ```
 
-Issuance is asynchronous via BullMQ. Typical time: 2-5 minutes. Poll `GET /certs/tls/:id` for status.
+Issuance is asynchronous via BullMQ. Typical time: 2-5 minutes. Poll `GET /certs/tls/:id` for status. At most two requests of an account or organization run at the same time, and requests that share a name run one after another; the rest wait their turn.
 
-Renewals replace a certificate, so they don't count toward the monthly or total active limits and are never refused for a plan limit. A started renewal takes one of the account's concurrent pending slots, shared with new requests. When they are all in use, the renewal waits: `POST /certs/tls/:id/renew` returns `202` with `"queued": true`, the status is `renewing` and `renewalQueuedAt` is set. It starts on its own, oldest first, as earlier requests finish, and nothing is sent to the CA until then. Keep polling `GET /certs/tls/:id`; don't call renew again: while a renewal runs or waits, renew returns `409`, or `200` with `"skipped": true, "reason": "in_progress"` under `?ifDue=true` (nothing changes; `krakenkey cert renew --if-due` treats it as a skip and exits 0). A certificate whose renewal is still waiting can be revoked (the waiting renewal is dropped). A request whose job is lost is recovered after 30 minutes: a renewal goes back into the queue (at most twice; the third time it loses its job it is recorded as a failed renewal), a new certificate to `failed` with a reason and the usual failure email, so retry works.
+Renewals replace a certificate, so they don't count toward the monthly or total active limits and are never refused for a plan limit. A started renewal takes one of the account's concurrent pending slots, shared with new requests. When they are all in use, the renewal waits: `POST /certs/tls/:id/renew` returns `202` with `"queued": true`, the status is `renewing` and `renewalQueuedAt` is set. It starts on its own, oldest first, as earlier requests finish, and nothing is sent to the CA until then. Keep polling `GET /certs/tls/:id`; don't call renew again: while a renewal runs or waits, renew returns `409`, or `200` with `"skipped": true, "reason": "in_progress"` under `?ifDue=true` (nothing changes; `krakenkey cert renew --if-due` exits 0, or with `--wait` waits for that renewal). A certificate whose renewal is still waiting can be revoked (the waiting renewal is dropped). A request whose job is lost is recovered after 30 minutes: a renewal goes back into the queue (at most twice; the third time it loses its job it is recorded as a failed renewal), a new certificate to `failed` with a reason and the usual failure email, so retry works. An interrupted revocation is finished then too; after three failed attempts the certificate goes back to `issued` with the CA's answer in `failureReason`.
 
-A renewal never removes the current certificate: `crtPem`, `chainPem` and `expiresAt` stay readable while it runs and are only replaced on success. If it fails while the current certificate is still valid, the status goes back to `issued` with the same PEM, `renewalFailedAt` set and the error in `failureReason`; if the renewal used a new CSR, the CSR of the kept certificate is put back. Downloads, expiry alerts and ARI checks keep working, and the next automatic attempt is not before 20 hours after the failure, or a quarter of the time left until expiry (or the end of a CA early-replacement window) when that is sooner, but at least 2 hours after it; an hourly job renews it again then if it is due (`renewAfter` shows that time, and `?ifDue=true` skips as `not_due` with `retryAfter` until then). Requesting a renewal, or revoking, clears both fields, so after renewing, treat `issued` with `renewalFailedAt` set (and an unchanged `crtPem`) as a failed renewal, not a success. `POST /certs/tls/:id/retry` on such a certificate renews it again (`certs:renew` for a scoped key). Only a renewal whose certificate had already expired ends `failed`.
+A renewal never removes the current certificate: `crtPem`, `chainPem` and `expiresAt` stay readable while it runs and are only replaced on success. If it fails while the current certificate is still valid, the status goes back to `issued` with the same PEM, `renewalFailedAt` set and the error in `failureReason`; if the renewal used a new CSR, the CSR of the kept certificate is put back. Downloads, expiry alerts and ARI checks keep working, and the next automatic attempt is not before 20 hours after the failure, or a quarter of the time left until expiry (or the end of a CA early-replacement window) when that is sooner, but at least 2 hours after it; an hourly job renews it again then if it is due (`renewAfter` shows that time, and `?ifDue=true` skips as `not_due` with `retryAfter` until then). Requesting a renewal, or revoking, clears both fields, so after renewing, treat `issued` with `renewalFailedAt` set (and an unchanged `crtPem`) as a failed renewal, not a success. `POST /certs/tls/:id/retry` on such a certificate renews it again (`certs:renew` for a scoped key). Only a renewal whose certificate had already expired ends `failed`. Renew and retry need every name to be under a verified domain of the owner or their organization.
 
-Renewal timing follows the plan's renewal window (10 days before expiry on Starter, the free plan; 30 days on Pro, Business and Enterprise). The API also checks ACME Renewal Information (ARI, RFC 9773) hourly: if the CA asks for early replacement, for example ahead of a mass revocation, the certificate is renewed early and the user gets a `cert.replacement_requested` alert. ARI never delays a renewal the plan window would trigger.
+Renewal timing follows the plan's renewal window (10 days before expiry on Starter, the free plan; 30 days on Pro, Business and Enterprise). The API also checks ACME Renewal Information (ARI, RFC 9773) hourly: if the CA asks for early replacement, for example ahead of a mass revocation, the certificate is renewed early and the user gets a `cert.replacement_requested` alert. ARI never delays a renewal the plan window would trigger. Expiry warnings go out daily while a certificate is inside the window, whoever renews it; with auto-renewal off, on the window's first day and 14, 7, 3, 2, 1 and 0 days before expiry.
 
-Every certificate reports `renewAfter`, the time it will be renewed. A certificate marked `managedBy: "connector"` is never renewed by KrakenKey itself: a customer-hosted connector renews it with a new key and CSR once `renewAfter` passes, using a window of at least 30 days that also follows the CA's suggested ARI window. A pending certificate (`awaiting_csr`, created with `names` and no CSR) is issued by the connector's first `renew` call with its own CSR; the names must match `requestedNames`.
+Every certificate reports `renewAfter`, the time it will be renewed. A certificate marked `managedBy: "connector"` is never renewed by KrakenKey itself: a customer-hosted connector renews it with a new key and CSR once `renewAfter` passes, using a window of at least 30 days that also follows the CA's suggested ARI window. A pending certificate (`awaiting_csr`, created with `names` and no CSR) is issued by the connector's first `renew` call with its own CSR; the names must match `requestedNames`. When issuance fails, the connector's next `renew` with a new CSR for the same names issues it again, at most once an hour.
 
 ### Certificate Chain
 
@@ -407,7 +411,8 @@ An issued cert's PEM data comes from two places:
 
 - **Retrying is safe.** Submitting the same CSR again within 15 minutes returns the original cert instead of creating a second one. If the first request is still being created, the retry gets `409 Conflict`; wait and poll.
 - **CNAME delegation is checked before the ACME order.** If `_acme-challenge.<domain>` has no CNAME to KrakenKey's auth zone, or points elsewhere, the cert goes to `failed` on the first attempt with a message naming the exact record to create. Fix DNS, then `POST /certs/tls/:id/retry`. Do not loop on retry without changing DNS.
-- **Failed issuances retry automatically** (3 attempts, ~5s and ~10s apart) unless the failure is permanent: invalid CSR, missing or wrong CNAME delegation, CA policy or CAA refusal, deactivated ACME account, or a CA rate limit.
+- **Failed issuances retry automatically** (3 attempts, ~5s and ~10s apart) unless the failure is permanent: invalid CSR, missing or wrong CNAME delegation, CA policy or CAA refusal, deactivated ACME account, or a CA rate limit that lasts longer than two minutes (`failureReason` says when to try again).
+- **A CSR can hold at most 100 names** (`400` above that).
 
 ### PKI Advisories
 
@@ -418,7 +423,7 @@ Developments in the public CA/browser ecosystem relevant to agents working on ce
 - **CT mandatory logging** — enforced 2026-06-15; all publicly-trusted certs are CT-logged with no opt-out. Already true for Let's Encrypt certs KrakenKey issues.
 - **Let's Encrypt Merkle Tree Certificates** — announced 2026-06-03 as LE's post-quantum issuance path; staging late 2026, production 2027. MTC does not use the `chain.pem`/`fullchain.pem` model above — `GetCertChain()`, the CLI chain flags, and the GitHub Action `chain-path`/`fullchain-path` outputs will need a compatibility pass before LE's production MTC rollout.
 - **Mozilla Root Store Policy v3.1** — effective 2026-07-01; adds mass revocation planning (ballot SC-089), CP/CPS documentation, and a five-year root key age cap. No direct action needed for KrakenKey as a Let's Encrypt subscriber, but relevant context if evaluating additional CAs.
-- **HARICA CP/CPS drift, two chained mass revocations** — July 2026: an `id-kp-clientAuth` EKU compliance lapse forced 66,105 cert revocations (July 20), followed by a missing OCSP AIA pointer incident forcing mass replacement by July 25. Not KrakenKey's issuer (Let's Encrypt), but the operational pattern is directly relevant here: OCSP stapling and mTLS break on affected certs, and ACME clients with ARI support (RFC 9773) absorb forced CA-initiated renewal far better than clients polling on a static schedule. Worth revisiting if KrakenKey ever adds ARI awareness to its own renewal polling. Tracked in web PR #42.
+- **HARICA CP/CPS drift, two chained mass revocations** — July 2026: a clientAuth EKU lapse forced 66,105 revocations (July 20), then a missing OCSP AIA pointer forced mass replacement by July 25. Not KrakenKey's issuer (Let's Encrypt); KrakenKey's hourly ARI checks (see Certificate Lifecycle) cover forced renewals like these. Tracked in web PR #42.
 - **FreeRDP TLS certificate validation bypass (CVE-2026-66402)** — fixed in FreeRDP 3.29.0 (August 1, 2026): three flaws in FreeRDP's server-certificate matching (embedded-NUL SAN truncation, a CN fallback that ignores a non-matching SAN, and IP-literal targets checked against DNS SAN instead of `iPAddress` SAN) let a certificate that doesn't match the target host pass validation. Not a KrakenKey issuance defect — the bug is client-side matching logic, and correct issuance can't compensate for it — but relevant if any docs or examples ever point users at FreeRDP-based gateways (e.g., Guacamole, Remmina) using KrakenKey-issued certs. Tracked in web PR #44.
 - **SC100 (DNSSEC validation consolidation)** — CA/Browser Forum ballot passed 2026-08-06; consolidates scattered DNSSEC validation language into BR Section 4.2.2.2 and clarifies that mandatory DNSSEC validation applies only to a CA's Primary Network Perspective, not the Remote Network Perspectives used for Multi-Perspective Issuance Corroboration. No behavior change for CAs — a reorganization and clarification of the existing SC-085v2 requirement (mandatory since March 2026). Relevant context if a user reports a DNS-01 renewal failure on a DNSSEC-signed zone: a `SERVFAIL` from the CA's primary perspective (e.g., during a DS/DNSKEY rollover) is a hard issuance block regardless of what other perspectives observe. Tracked in web PR #46.
 
@@ -517,7 +522,7 @@ Some errors are wrapped before they reach the exit handler (e.g. the submit step
 - **CSR generation**: client-side only (Web Crypto API in browser, Go crypto stdlib in CLI)
 - **Endpoint monitoring**: Go probe binary scans TLS endpoints; NestJS API receives and stores results, including the negotiated key exchange group (`keyExchange`, `keyExchangePostQuantum`, true for hybrid ML-KEM groups such as `X25519MLKEM768`) and the certificate's ECDSA curve (`certKeyCurve`)
 - **Dual auth**: Probe endpoints accept user API keys or service keys via ServiceOrUserKeyGuard
-- **Cron jobs**: ARI renewal-info checks (hourly), expired short-lived key purge (hourly at :15), leftover ACME challenge record cleanup (hourly at :50), domain re-verification (2 AM), probe staleness detection (3 AM), old report and expired share link cleanup (3:30 AM), scan result retention cleanup (4 AM), revoked key purge (4:30 AM), cert expiry monitoring (6 AM), failed renewal retries (hourly), activation reminder emails (10 AM), stale connector check (hourly), queued renewal starts and stuck request recovery (every minute), AWS Marketplace license reconcile (hourly at :25), funnel gauges and first payments (every 5 minutes), old funnel event cleanup (4:45 AM), funnel digest (Mondays 7:30 AM)
+- **Cron jobs**: ARI renewal-info checks (hourly), expired short-lived key purge (hourly at :15), leftover ACME challenge record cleanup (hourly at :50), domain re-verification (2 AM), probe staleness detection (3 AM), old report and expired share link cleanup (3:30 AM), scan result retention cleanup (4 AM), revoked key purge (4:30 AM), cert expiry monitoring (6 AM), failed renewal retries (hourly), stuck organization deletion recovery (hourly at :35), activation reminder emails (10 AM), stale connector check (hourly), queued renewal starts and recovery of stuck requests and revocations (every minute), AWS Marketplace license reconcile (hourly at :25), funnel gauges and first payments (every 5 minutes), old funnel event cleanup (4:45 AM), funnel digest (Mondays 7:30 AM)
 - **Funnel tracking**: `src/funnel/` stamps first milestones on `user` and logs events in `funnel_events` (kept 400 days, never blocks the action it records). Accounts matching `KK_INTERNAL_USER_EMAILS` are left out; `KK_OPS_NOTIFY_EMAIL` gets notices for the events in `KK_OPS_NOTIFY_EVENTS`, a Monday digest and refund notices for duplicate subscriptions
 - **Alerts**: notification events (including `deploy.failed` and `connector.stale` from connectors) go to email (per-user preferences) and to alert channels (Slack, Teams, HMAC-signed webhooks); outbound URLs pass the shared SSRF check in `common/net/ssrf.ts`
 
@@ -529,7 +534,7 @@ When generating user-facing content: avoid em dashes, "delve", "leverage", "elev
 
 See [tools/](tools/) for structured skill definitions that AI agents can use:
 
-- **[krakenkey-api](tools/krakenkey-api/)** -- Tool definitions and workflows for the KrakenKey REST API, one tool per public route: certificate lifecycle and chain download, domain verification, endpoint monitoring, connected probes, public scan, organizations, users, and billing. OAuth redirects, the Stripe webhook, `/metrics`, and the routes only the connector calls (enroll, token, rotate, report) are intentionally left out.
-- **[krakenkey-cli](tools/krakenkey-cli/)** -- Tool definitions and workflows for the `krakenkey` CLI (v0.9.1). Covers all commands: auth, domain, cert, endpoint, account, and version.
+- **[krakenkey-api](tools/krakenkey-api/)** -- Tool definitions and workflows for the KrakenKey REST API: certificate lifecycle and chain download, domain verification, endpoint monitoring, connected probes, public scan, organizations, users, and billing. Its README lists the routes without a tool.
+- **[krakenkey-cli](tools/krakenkey-cli/)** -- Tool definitions and workflows for the `krakenkey` CLI (v0.9.2). Covers all commands: auth, domain, cert, endpoint, account, and version.
 
 When the API or CLI changes, update the matching `tools/` files in the same release. The definitions are checked against `app` main and the latest `cli` release, so drift shows up as wrong paths or missing flags for agents.
