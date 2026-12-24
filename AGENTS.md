@@ -294,6 +294,8 @@ All errors follow this structure:
 
 Validation errors return `message` as an array of strings. Branch on `statusCode`, not on `error`. An unexpected `500` always says `Internal server error`; the details are only in the API log.
 
+A `503` is temporary and carries a `Retry-After` header (seconds): the API can't reach its database, its queue or another service it needs. It does not mean the request or the key was rejected, so wait and send it again. While only the queue is down, reads keep working and a renewal is accepted with `"queued": true`.
+
 A malformed id in the URL gets `400` with `The id in the URL is not valid`; an id that doesn't exist, or isn't yours, gets `404`. A request body the API can't read gets `400` (malformed JSON, or a compressed body that doesn't decompress), `413` (too large: 100 kB, or 2 MB for probe reports, connector reports and config summaries, before and after decompression) or `415` (unknown `Content-Encoding` or charset).
 
 Plan limit errors return `402` (domains, API keys, certificates, connectors, alert channels, GitHub OIDC trust policies, organization members, and creating an organization on Starter) or `403` (monitored endpoints, hosted regions and hosted endpoints, hosts per report), with a readable `message` such as `Monthly certificate limit reached`. On top of the standard fields, they carry `code: "plan_limit_exceeded"` and, where they apply, `limit`, `current`, `plan` and `upgradeTo` (the next plan up; `enterprise` from Business). The connector, alert channel, trust policy and member limits always include `upgradeTo` and a message that names it:

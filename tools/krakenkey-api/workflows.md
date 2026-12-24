@@ -414,7 +414,7 @@ Status codes to handle:
 - `413`: the request body is over 100 kB (2 MB for probe reports).
 - `429`: rate limited. Wait for the number of seconds in the `Retry-After` response header before retrying. Also returned after 10 requests with a failed API key from one network, and by `POST /endpoints/{id}/scan` within the plan's scan interval (the message says when to try again).
 - `500`: server or CA error. For revocation, the certificate stays `issued`; retry later.
-- `503`: dependency unavailable (readiness check, public scan), or `Too many API keys are being checked`. Try again in a few seconds.
+- `503`: temporary. The API can't reach its database, its queue or another service it needs, or `Too many API keys are being checked`. Wait for the `Retry-After` header (seconds) and send the request again.
 
 Plan limit responses (`402` or `403`) add `code: "plan_limit_exceeded"` and, where they apply, `limit`, `current`, `plan` (the plan id) and `upgradeTo` (the next plan up, `enterprise` from Business):
 
