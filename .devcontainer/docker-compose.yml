@@ -56,7 +56,7 @@ services:
 
   # Traefik reverse proxy — TLS termination on :443, mirrors remote setup.
   traefik:
-    image: traefik:v3.8.1
+    image: traefik:v3.8.2
     container_name: kk-local-traefik
     command:
       - "--configfile=/etc/traefik/config.yaml"
